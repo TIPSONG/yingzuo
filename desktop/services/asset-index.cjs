@@ -15,6 +15,7 @@ const kindOf = ext => IMAGE_EXT.has(ext) ? 'image' : VIDEO_EXT.has(ext) ? 'video
 const canonical = (p, platform = process.platform) => { const r = path.resolve(p); return platform === 'win32' ? r.toLowerCase() : r; };
 const idFor = p => crypto.createHash('sha1').update(canonical(p)).digest('hex').slice(0, 20);
 const tick = () => new Promise(r => setImmediate(r));
+const isGone = error => error.code === 'ENOENT' || error.code === 'ENOTDIR';
 
 class AssetIndex {
   /** roots: () => [{id, path}]；sharp 可注入（测试或缺少原生模块时为 null，缩略图返回 UNSUPPORTED）。 */
@@ -40,7 +41,7 @@ class AssetIndex {
       if (this.pool) { try { meta = await this.pool.run('imageMeta', {file, maxBytes: this.maxReadBytes}, {signal: opts.signal}); } catch (e) { if (e.code === 'CANCELLED') throw e; meta = {format: pre.format, metadata: {readError: e.message}}; } }
       else meta = this._metaSync(file);
       // 读取期间文件变化：以最新 stat 为准，下次扫描再读
-      try { const st = fs.statSync(file); if (st.size !== pre.st.size || st.mtimeMs !== pre.st.mtimeMs) return null; } catch { this.markMissing(file); return null; }
+      try { const st = fs.statSync(file); if (st.size !== pre.st.size || st.mtimeMs !== pre.st.mtimeMs) return null; } catch (e) { if (isGone(e)) this.markMissing(file); return null; }
     }
     return this._store(pre, opts, meta);
   }
@@ -48,12 +49,12 @@ class AssetIndex {
     const ext = path.extname(file).toLowerCase(), kind = kindOf(ext);
     if (!kind) return null;
     let st;
-    try { st = fs.statSync(file); } catch { this.markMissing(file); return null; }
+    try { st = fs.statSync(file); } catch (e) { if (isGone(e)) this.markMissing(file); return null; }
     if (!st.isFile()) return null;
     const id = idFor(file);
     const existing = this.db.get('SELECT * FROM assets WHERE id = ?', id);
     if (existing && !force && existing.file_size === st.size && existing.mtime === st.mtimeMs && !existing.missing && !taskId && !extra) return {done: true, row: existing};
-    return {file, ext, kind, st, id, existing, format: ext.slice(1).replace('jpg', 'jpeg')};
+    return {file, ext, kind, st, id, format: ext.slice(1).replace('jpg', 'jpeg')};
   }
   _metaSync(file) {
     try {
@@ -63,17 +64,17 @@ class AssetIndex {
       return {format: detectFormat(buf), metadata: {generation: readGenerationInfo(buf), dimensions: imageSize(buf)}};
     } catch (e) { return {format: null, metadata: {readError: e.message}}; }
   }
-  _store({file, st, id, existing, kind, format: fallback}, {rootId, taskId = null, source = 'scan', extra = null} = {}, meta) {
+  _store({file, st, id, kind, format: fallback}, {rootId, taskId = null, source = 'scan', extra = null} = {}, meta) {
     const key = canonical(file, this.platform);
-    const format = meta.format ?? fallback, metadata = {...meta.metadata};
-    const prev = existing ? JSON.parse(existing.metadata || '{}') : {};
-    if (prev.task) metadata.task = prev.task;
-    if (extra) Object.assign(metadata, extra);
-    const row = {id, canonical_path: key, root_id: rootId ?? this.rootFor(file)?.id ?? null, kind, format, file_size: st.size, mtime: st.mtimeMs, source: existing && source === 'scan' ? existing.source : source, metadata: JSON.stringify(metadata), task_id: taskId ?? existing?.task_id ?? null, indexed_at: this.now()};
+    const format = meta.format ?? fallback, metadata = {...meta.metadata, ...extra};
+    // 元数据读取可能早于任务登记。扫描只更新文件信息，任务关联按写入时的数据库记录合并。
     this.db.run(`INSERT INTO assets (id, canonical_path, root_id, kind, format, file_size, mtime, source, metadata, missing, task_id, indexed_at, content_hash)
       VALUES (?,?,?,?,?,?,?,?,?,0,?,?,NULL) ON CONFLICT(id) DO UPDATE SET root_id=excluded.root_id, kind=excluded.kind, format=excluded.format, file_size=excluded.file_size,
-      mtime=excluded.mtime, source=excluded.source, metadata=excluded.metadata, missing=0, task_id=excluded.task_id, indexed_at=excluded.indexed_at`,
-      row.id, row.canonical_path, row.root_id, row.kind, row.format, row.file_size, row.mtime, row.source, row.metadata, row.task_id, row.indexed_at);
+      mtime=excluded.mtime, source=CASE WHEN excluded.source='scan' THEN assets.source ELSE excluded.source END,
+      metadata=CASE WHEN json_type(excluded.metadata,'$.task') IS NULL AND json_type(assets.metadata,'$.task') IS NOT NULL
+        THEN json_set(excluded.metadata,'$.task',json_extract(assets.metadata,'$.task')) ELSE excluded.metadata END,
+      missing=0, task_id=COALESCE(excluded.task_id,assets.task_id), indexed_at=excluded.indexed_at`,
+      id, key, rootId ?? this.rootFor(file)?.id ?? null, kind, format, st.size, st.mtimeMs, source, JSON.stringify(metadata), taskId, this.now());
     return this.db.get('SELECT * FROM assets WHERE id = ?', id);
   }
   markMissing(file) { this.db.run('UPDATE assets SET missing = 1 WHERE id = ?', idFor(file)); }
@@ -85,7 +86,9 @@ class AssetIndex {
       const stats = {roots: 0, seen: 0, indexed: 0, missing: 0, errors: []};
       for (const root of this.roots().filter(r => !rootId || r.id === rootId)) {
         stats.roots++;
-        const seen = new Set();
+        // 只核对枚举开始前已登记的作品。后台任务、watch 都可能在扫描途中登记新文件。
+        const existing = this.db.all('SELECT id, canonical_path FROM assets WHERE root_id = ? AND missing = 0', root.id);
+        const unseen = new Map(existing.map(row => [row.id, row.canonical_path]));
         if (!fs.existsSync(root.path)) { stats.errors.push({root: root.id, path: root.path, reason: '目录不存在'}); }
         else {
           const stack = [root.path];
@@ -99,7 +102,7 @@ class AssetIndex {
               const full = path.join(dir, ent.name);
               if (ent.isDirectory()) { stack.push(full); continue; }
               if (!ent.isFile() || !kindOf(path.extname(ent.name).toLowerCase())) continue;
-              seen.add(idFor(full)); stats.seen++;
+              unseen.delete(idFor(full)); stats.seen++;
               const before = this.db.get('SELECT indexed_at FROM assets WHERE id = ?', idFor(full))?.indexed_at;
               const rec = await this.indexFileAsync(full, {rootId: root.id, signal});
               if (rec && rec.indexed_at !== before) stats.indexed++;
@@ -107,8 +110,19 @@ class AssetIndex {
             }
           }
         }
-        const rows = this.db.all('SELECT id FROM assets WHERE root_id = ? AND missing = 0', root.id);
-        for (const r of rows) if (!seen.has(r.id)) { this.db.run('UPDATE assets SET missing = 1 WHERE id = ?', r.id); stats.missing++; }
+        for (const [id, file] of unseen) {
+          try {
+            if (isInside(root.path, file, this.platform) && fs.lstatSync(file, {throwIfNoEntry: false})?.isFile()) {
+              // 文件可能刚刚恢复。只保留扫描可达的普通文件，目录链接仍遵循上面的遍历规则。
+              const expected = path.join(fs.realpathSync.native(root.path), path.relative(root.path, file));
+              if (canonical(fs.realpathSync.native(file), this.platform) === canonical(expected, this.platform)) continue;
+            }
+          } catch (e) {
+            if (!isGone(e)) { stats.errors.push({path: file, reason: e.message}); continue; }
+          }
+          const updated = this.db.run('UPDATE assets SET missing = 1 WHERE id = ? AND root_id = ? AND missing = 0', id, root.id);
+          stats.missing += Number(updated.changes);
+        }
       }
       return stats;
     };
@@ -123,7 +137,7 @@ class AssetIndex {
       if (!fs.existsSync(root.path)) continue;
       const pending = new Set();
       let timer = null;
-      const flush = async () => { timer = null; const files = [...pending]; pending.clear(); for (const f of files) { try { if (fs.existsSync(f)) await this.indexFileAsync(f, {rootId: root.id}); else this.markMissing(f); } catch { /* 下次扫描再处理 */ } } onChange?.({root: root.id, files}); };
+      const flush = async () => { timer = null; const files = [...pending]; pending.clear(); for (const f of files) { try { await this.indexFileAsync(f, {rootId: root.id}); } catch { /* 下次扫描再处理 */ } } onChange?.({root: root.id, files}); };
       try {
         const w = fs.watch(root.path, {recursive: true}, (_event, name) => { if (!name) return; pending.add(path.join(root.path, String(name))); timer ??= setTimeout(flush, debounceMs); });
         w.on('error', () => {});

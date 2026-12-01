@@ -290,7 +290,20 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
   const maxBatch = () => { const n = configRepo.config.queue?.maxBatch; return Number.isInteger(n) && n >= 1 ? n : 100; };
   /** 预览与提交共用同一展开器，包含 variations 和 params 的全部维度。 */
   function batchItems(c, spec = {}) {
-    const types = {}; for (const [k, b] of Object.entries(c.bindings)) if (b && !b.readonly && 'value' in b) types[k] = {type: typeof b.value === 'number' ? (Number.isInteger(b.value) ? 'int' : 'float') : typeof b.value === 'boolean' ? 'bool' : 'string', label: k};
+    const types = {};
+    for (const [key, binding] of Object.entries(c.bindings)) {
+      if (!binding || binding.readonly || !('value' in binding)) continue;
+      const definition = SF.defOf(c.objectInfo, binding.nodeType, binding.input);
+      const declared = definition?.[0];
+      if (declared === 'FLOAT' || declared === 'INT') {
+        types[key] = {type: declared.toLowerCase(), min: definition[1]?.min, max: definition[1]?.max};
+      } else if (typeof binding.value === 'number') {
+        // 没有节点定义时使用已适配的采样字段类型；CFG、降噪即使当前为 1 也允许小数。
+        types[key] = {type: key === 'cfg' || key === 'denoise' ? 'float' : 'int'};
+      } else {
+        types[key] = {type: typeof binding.value === 'boolean' ? 'bool' : 'string'};
+      }
+    }
     const plan = planBatch({prompts: spec.prompts?.length ? spec.prompts : null, seeds: spec.seeds, count: spec.count, seedStart: spec.seedStart, variations: spec.variations}, types, {max: maxBatch()});
     if (!plan.ok) throw new AppError(CODES.INVALID_ARGUMENT, `批量计划无效：${plan.errors[0].message}`, {details: {errors: plan.errors}});
     const params = spec.params == null || (Array.isArray(spec.params) && !spec.params.length) ? [{}] : spec.params;
