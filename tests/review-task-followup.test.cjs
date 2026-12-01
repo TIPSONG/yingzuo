@@ -15,6 +15,46 @@ test('batch preview includes variations and params and honors the configured lim
   await assert.rejects(svc.methods['tasks.previewBatch']('tab1', {count: Number.MAX_SAFE_INTEGER}), /超过上限 200/);
 });
 
+function samplerWithBatchInputs(t, definition) {
+  const s = setup(t, {info: {...info, KSampler: {...info.KSampler, input: definition}}});
+  const compile = s.editor.commands.compileTab;
+  s.editor.commands.compileTab = async id => {
+    const result = await compile(id);
+    Object.assign(result.apiPrompt[7].inputs, {cfg: 1, denoise: 1});
+    return result;
+  };
+  return s;
+}
+
+for (const [source, definition] of [
+  ['declared sampler types', {required: {cfg: ['FLOAT'], steps: ['INT']}, optional: {denoise: ['FLOAT']}}],
+  ['missing sampler input definitions', {required: {}}],
+]) {
+  test(`batch preview and submission accept fractional CFG and denoise with ${source}`, async t => {
+    const {svc, submitted, settle} = samplerWithBatchInputs(t, definition);
+    const invalid = {variations: {steps: [20, 20.5]}};
+    for (const method of ['tasks.previewBatch', 'tasks.runBatch']) {
+      await assert.rejects(svc.methods[method]('tab1', invalid), /steps 第 2 个值必须是整数/);
+    }
+    assert.equal(svc.tasks.list().length, 0);
+
+    const spec = {variations: {cfg: [1.5, 2], denoise: ['0.75']}};
+    assert.equal((await svc.methods['tasks.previewBatch']('tab1', spec)).count, 2);
+    await svc.methods['tasks.runBatch']('tab1', spec);
+    await settle();
+    assert.deepEqual(submitted.map(({prompt}) => [prompt[7].inputs.cfg, prompt[7].inputs.denoise]), [[1.5, 0.75], [2, 0.75]]);
+  });
+}
+
+test('an explicit integer declaration takes precedence over the default CFG type', async t => {
+  const {svc} = samplerWithBatchInputs(t, {optional: {cfg: ['INT']}});
+  const spec = {variations: {cfg: [1, 1.5]}};
+  for (const method of ['tasks.previewBatch', 'tasks.runBatch']) {
+    await assert.rejects(svc.methods[method]('tab1', spec), /cfg 第 2 个值必须是整数/);
+  }
+  assert.equal(svc.tasks.list().length, 0);
+});
+
 test('Gemma final context is validated after custom form overrides and in batch runs', async t => {
   const s = setup(t);
   const p = prompt(); p[3].inputs.context_length = 8192;

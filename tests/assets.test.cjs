@@ -129,6 +129,60 @@ test('A01 扫描：分页、增量、文件消失标记、不移动原图、批�
   assert.equal(index.list().total, 6, '文件恢复后取消缺失标记');
 });
 
+// Pause the scan at its first metadata read, after readdir has returned. A task can
+// finish and index its output in the meantime, just as it can with a real worker.
+async function scanWithTask(t) {
+  const {dir, out, db, index} = await setup();
+  t.after(() => { db.close(); fs.rmSync(dir, {recursive: true, force: true}); });
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  let first = true;
+  index.pool = {async run() {
+    if (first) { first = false; started.resolve(); await resume.promise; }
+    return {format: 'png', metadata: {dimensions: {width: 64, height: 48}}};
+  }};
+  const png = await comfyPng();
+  const write = name => { const file = path.join(out, name); fs.writeFileSync(file, png); return file; };
+  const link = name => index.linkTaskOutputsAsync({id: 't1', outputs: [{kind: 'image', type: 'output', nodeId: '9', subfolder: '', filename: name}]}, {outputRoots: {output: out}});
+  return {index, write, link, started: started.promise, resume: resume.resolve};
+}
+
+test('扫描读取元数据期间完成的任务保留输出关联、来源与节点信息', async t => {
+  const {index, write, link, started, resume} = await scanWithTask(t);
+  write('result.png');
+  const scan = index.scan();
+  await started;
+  const [result] = await link('result.png');
+  assert.equal(index.list({taskId: 't1'}).total, 1);
+  resume();
+  await scan;
+  assert.equal(index.list({taskId: 't1'}).total, 1);
+  const asset = index.get(result.assetId);
+  assert.equal(asset.source, 'task');
+  assert.equal(asset.taskOutput.nodeId, '9');
+  assert.equal(asset.width, 64);
+});
+
+test('目录枚举后新生成和重新出现的作品保持可见，已删除或变成目录的旧文件标记缺失', async t => {
+  const {index, write, link, started, resume} = await scanWithTask(t);
+  for (const name of ['restored.png', 'deleted.png', 'directory.png']) {
+    const file = write(name);
+    index.indexFile(file);
+    fs.unlinkSync(file);
+    if (name === 'directory.png') fs.mkdirSync(file);
+  }
+  write('anchor.png');
+  const scan = index.scan();
+  await started;
+  write('new.png');
+  write('restored.png');
+  await link('new.png');
+  resume();
+  const summary = await scan;
+  assert.equal(summary.missing, 2);
+  assert.deepEqual(index.list().items.map(a => a.name).sort(), ['anchor.png', 'new.png', 'restored.png']);
+  assert.equal(index.list({taskId: 't1'}).total, 1);
+});
+
 test('A02 任务输出：按 filename/subfolder/type 解析，拒绝穿越，未配置目录不猜', async t => {
   const {out, db, index} = await setup(); t.after(() => db.close());
   fs.writeFileSync(path.join(out, 'sub', 'ComfyUI_00001_.png'), await comfyPng());
