@@ -148,11 +148,11 @@ function closeStart() { startOpen = false; q('#start').hidden = true; syncOverla
 q('#new-tab').addEventListener('click', openStart);
 q('#start-close').addEventListener('click', closeStart);
 const afterImport = r => { if (r?.importInfo?.notes?.length) toast(r.importInfo.notes.join(' ')); return r; };
-async function importText(text, name) { closeStart(); const r = await run(async () => { await requireConnection(); return afterImport(await desk.importText(text, name)); }, '已导入工作流。'); if (!r) openStart(); }
-q('#start-file').addEventListener('click', async () => { closeStart(); const r = await run(async () => { await requireConnection(); return afterImport(await desk.importWorkflow()); }, '已导入工作流。'); if (!r || r.cancelled) openStart(); });
-q('#start-blank').addEventListener('click', () => { closeStart(); run(async () => { await requireConnection(); return desk.newBlank(); }, '已创建空白画布。'); });
+async function importText(text, name) { closeStart(); const r = await run(() => openDraft(() => desk.importText(text, name)).then(afterImport), '已导入工作流。'); if (!r) openStart(); }
+q('#start-file').addEventListener('click', async () => { closeStart(); const r = await run(() => openDraft(() => desk.importWorkflow()).then(afterImport), '已导入工作流。'); if (!r || r.cancelled) openStart(); });
+q('#start-blank').addEventListener('click', () => { closeStart(); run(() => openDraft(() => desk.newBlank()), '已创建空白画布。'); });
 q('#paste-import').addEventListener('click', () => { const text = q('#paste').value; if (!text.trim()) { toast('请先粘贴 JSON。', true); return; } importText(text, '粘贴的工作流'); });
-q('#start-templates').addEventListener('click', e => { const b = e.target.closest('[data-template]'); if (b) { closeStart(); run(async () => { await requireConnection(); return desk.openTemplate(b.dataset.template); }, '已打开模板工作副本。'); } });
+q('#start-templates').addEventListener('click', e => { const b = e.target.closest('[data-template]'); if (b) { closeStart(); run(() => openDraft(() => desk.openTemplate(b.dataset.template)), '已打开模板工作副本。'); } });
 const dz = q('#dropzone');
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
 dz.addEventListener('dragleave', () => dz.classList.remove('over'));

@@ -10,6 +10,9 @@
     "screenshots": "node tools/ui-shots.mjs",
     "check": "node tools/check.cjs && npm test",
     "desktop": "electron .",
+    "webui": "electron . --webui",
+    "webui:stop": "electron . --webui --webui-stop",
+    "check:webui": "node tools/check-webui.cjs",
     "build:win": "node tools/build-win.cjs",
     "rebuild:electron": "electron-builder install-app-deps",
     "progress": "node tools/progress.cjs render"

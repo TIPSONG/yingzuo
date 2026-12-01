@@ -30,6 +30,9 @@ const {CredentialStore} = require('./core/credentials.cjs');
 const {createMcpAccess} = require('./services/mcp-access.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const LEGACY_LOCAL = path.join(ROOT, '.local');
+const acceptance = typeof process !== 'undefined' && process.argv.includes('--webui') ? require('./services/acceptance-host.cjs') : null;
+const acceptancePaths = acceptance?.acceptancePaths(app);
+let acceptanceHost = null, acceptanceStarting = null, acceptanceStop = null;
 const WORKBENCH = 'yingzuo://app/desktop/workbench.html';
 const TEMPLATE_NAMES = [
   ['text','文生图','Qwen 2.1 Q6_K - Text to Image.json'],
@@ -40,7 +43,7 @@ const TEMPLATE_NAMES = [
 ];
 
 // ---------- 数据根、迁移、配置、日志（F04/F05/F07/S01） ----------
-const dataRoot = resolveDataRoot({isPackaged: !!app.isPackaged, exePath: app.isPackaged ? process.execPath : null, userData: app.isPackaged ? app.getPath('userData') : null, devRoot: ROOT});
+const dataRoot = acceptance ? {mode: 'webui', root: acceptancePaths.data} : resolveDataRoot({isPackaged: !!app.isPackaged, exePath: app.isPackaged ? process.execPath : null, userData: app.isPackaged ? app.getPath('userData') : null, devRoot: ROOT});
 const layout = ensureLayout(dataRoot.root);
 // RV10：worker 临时文件登记；启动时只清理上次登记且未提交的临时产物
 try { const r = require('./core/worker-pool.cjs').configureShared({journalFile: require('node:path').join(layout.root, 'worker-temps.json')}); if (r.pending.length) console.warn('仍有未能清理的临时文件', r.pending); } catch (e) { console.warn('临时文件登记恢复失败', e.message); }
@@ -55,10 +58,11 @@ if (dataRoot.mode === 'development') {
   catch (error) { migration = {status: 'failed', error: error.message}; logger.error('legacy import failed', {error: error.message}); }
 }
 app.setName('映作');
-if (!app.isPackaged) app.setPath('userData', path.join(LEGACY_LOCAL, 'electron-profile'));
+if (!acceptance && !app.isPackaged) app.setPath('userData', path.join(LEGACY_LOCAL, 'electron-profile'));
 protocol.registerSchemesAsPrivileged([{scheme:'yingzuo',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true}}]);
 const configRepo = new ConfigRepository(layout.config, {legacyFile: path.join(__dirname, 'config.local.json')});
 configRepo.load();
+acceptance?.configureAcceptance(configRepo);
 const comfyUrlProvider = () => {
   const value = configRepo.config.comfy.url, problem = checkLocalUrl(value, {pathname:'/'});
   if (problem) throw new AppError(CODES.INVALID_ARGUMENT, `ComfyUI 地址配置有误：${problem}。请在设置中修复。`);
@@ -82,7 +86,7 @@ function serveResource(request) {
 }
 const editor = createEditorSession({
   electron: {WebContentsView, dialog, session}, Store, Bridge, paths: layout, log, serveResource, templates, comfyUrlProvider,
-  getWindow: () => window, timers: {setTimeout, clearTimeout}, fetch, AbortSignal,
+  getWindow: () => window, timers: {setTimeout, clearTimeout}, fetch, AbortSignal, acceptance: !!acceptance,
 });
 // ---------- 任务（Q01–Q10） ----------
 let taskService = null, templateService = null, onlineService = null, appDb = null;
@@ -145,14 +149,28 @@ function refreshTrayMenu(status = api.lastServiceSummary?.()) {
 events.subscribe(event => {
   if (event.type === 'settings.changed') {
     taskService?.connectSocket();
-    mcpAccess.sync().catch(() => logger.warn('MCP 设置更新失败'));
+    if (!acceptance) mcpAccess.sync().catch(() => logger.warn('MCP 设置更新失败'));
   }
 });
 events.subscribe(event => { if (event.type === 'services.status') refreshTrayMenu(event.data.summary); });
 
 // ---------- 退出（S07） ----------
 let quitInProgress = null;
+function stopAcceptance() {
+  if (!acceptanceStop) acceptanceStop = (async () => {
+    editor.quitting = true;
+    try { await acceptanceStarting; await acceptanceHost?.close(); await editor.enqueue(() => editor.saveCurrent()); }
+    catch (error) { logger.warn('验收工作区关闭', {error: error.message}); }
+    finally {
+      taskService?.stop();
+      await require('./core/worker-pool.cjs').closeShared().catch(() => {});
+      explicitQuit = true; editor.closeViews(); window?.destroy(); app.quit();
+    }
+  })();
+  return acceptanceStop;
+}
 async function requestQuit() {
+  if (acceptance) return stopAcceptance();
   if (quitInProgress) return quitInProgress;
   quitInProgress = runQuit({
     api,
@@ -181,14 +199,29 @@ async function requestQuit() {
 // 单实例锁已在 entry.cjs 中先于迁移取得；这里保留检查以兼容直接加载 main.cjs
 if(!app.requestSingleInstanceLock())app.quit();
 else {
-  app.on('second-instance',()=>showWindow());
+  app.on('second-instance',(_event,_argv,_cwd,data)=>{
+    if (!acceptance) return showWindow();
+    if (data?.webuiAction === 'stop') return stopAcceptance();
+    acceptanceHost?.pair();
+  });
   app.whenReady().then(async()=>{
+    if (acceptanceStop) return;
     protocol.handle('yingzuo',serveResource);
-    window=new BrowserWindow({width:1500,height:980,minWidth:1050,minHeight:700,backgroundColor:'#131514',title:'映作',icon:path.join(ROOT,'assets','icon-256.png'),autoHideMenuBar:true,frame:false,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+    window=new BrowserWindow({width:1500,height:980,minWidth:1050,minHeight:700,show:!acceptance,focusable:!acceptance,backgroundColor:'#131514',title:'映作',icon:path.join(ROOT,'assets','icon-256.png'),autoHideMenuBar:true,frame:false,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
     editor.attachWindow(window);
     editor.setGraphPolicy(graphPolicy); /* C01：系统加密存储在 ready 之后可用 */
     if (appDb) { try { const rep = require('./maintenance/secret-migration.cjs').migrateStoredGraphs({db: appDb, layout, repo: templateService?.repo, policy: graphPolicy, credentials, persistDrafts: () => editor.persist()}); if (rep.migrated.length || rep.pending.length) logger.info('已保存图的敏感字段迁移/检查', {migrated: rep.migrated.length, pending: rep.pending.length}); } catch (e) { logger.warn('敏感字段迁移检查失败', {error: e.message}); } }
     taskService?.start();
+    if (acceptance) {
+      if (!appDb || !taskService || !templateService || appDb.readonly) throw new Error('验收工作区的数据库或任务服务不可用。');
+      const {CANVAS_WIDTH: width, CANVAS_HEIGHT: height} = require('./services/acceptance-canvas.cjs');
+      editor.setBounds({x:0, y:0, width, height});
+      acceptanceStarting = acceptance.startAcceptanceHost({editor, api, paths: acceptancePaths, getView: () => editor.acceptanceView(), importReference: (bytes, refId) => taskService.refs.importBuffer(bytes, refId)});
+      acceptanceHost = await acceptanceStarting;
+      if (acceptanceStop) return;
+      api.start();
+      return;
+    }
     await mcpAccess.sync();
     onlineService?.start(); updates?.startSchedule();
     window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -244,7 +277,10 @@ else {
       fs.writeFileSync(process.env.YZ_INIT_CHECK, JSON.stringify(result, null, 2));
       explicitQuit = true; app.exit(result.ok ? 0 : 1);
     }
-  }).catch(error=>{dialog.showErrorBox('映作启动失败',error.message);app.quit();});
+  }).catch(error=>{
+    if (acceptance) { console.error(`映作 WebUI 启动失败：${error.message}`); app.exit(1); }
+    else {dialog.showErrorBox('映作启动失败',error.message);app.quit();}
+  });
   app.on('before-quit', event => { if (!explicitQuit) { event.preventDefault(); requestQuit(); } });
   app.on('will-quit', () => { require('./core/worker-pool.cjs').closeShared().catch(() => {}); }); /* S09：退出时终止全部 worker */
   app.on('window-all-closed',()=>{ if (explicitQuit) app.quit(); });

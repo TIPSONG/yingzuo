@@ -27,7 +27,8 @@ function syncRunBar() {
   for (const id of ['#run-task', '#run-batch', '#run-enhance', '#run-refs']) q(id).disabled = !ok;
   q('#run-hint').textContent = !ok ? '打开工作流并连接 ComfyUI 后可运行' : queueState.paused ? '队列已暂停' : queueWaitHint();
 }
-setInterval(syncRunBar, 1000);
+document.addEventListener('yingzuo-editor-state', syncRunBar);
+syncRunBar();
 
 /* ---------- E08 参考图：按标签保存选择（内容寻址编号），每次运行前由主进程上传 ---------- */
 // R11：关系保存在主进程应用数据中；旧版 localStorage 记录首次读取时迁移

@@ -1,0 +1,36 @@
+.titlebar-controls, #preview,
+#as-open-output, #as-open-fav, #open-logs, #export-diag, #import-alpha,
+#tpl-import, #pkg-import, #pkg-export, #settings-save,
+[data-open-loc], #settings-form [data-pick], [data-mcp-copy], [data-mcp-rotate], [data-cred-save], [data-cred-remove],
+[data-svc]:not([data-svc="connect"]), [data-thumbset], #tpl-list [data-export], [data-vexport],
+[data-v="reveal"], [data-v="open"], [data-v="share"], [data-v="export"], #up-open {
+  display: none !important;
+}
+.titlebar-sub { font-size: 11px; letter-spacing: .06em; }
+#credentials input[type="password"] { display: none; }
+#web-canvas {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  background: var(--panel);
+}
+#web-canvas[hidden] { display: none; }
+.web-canvas-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+#web-canvas-status { flex: 1; color: var(--muted); }
+.web-canvas-stage {
+  min-height: 0;
+  flex: 1;
+  background: #202020;
+  touch-action: none;
+  user-select: none;
+}
+.web-canvas-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.web-canvas-stage img { display: block; width: 100%; height: 100%; object-fit: contain; }

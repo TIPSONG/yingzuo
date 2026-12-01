@@ -58,6 +58,18 @@ jobs:
           $r = Get-Content $out -Raw | ConvertFrom-Json
           if (-not $r.ok) { throw '业务初始化检查失败' }
           Copy-Item $out dist/init-result.json
+      - uses: browser-actions/setup-chrome@v2
+        id: webui-browser
+        with:
+          chrome-version: stable
+      - name: Check packaged browser workbench with an isolated profile
+        shell: pwsh
+        env:
+          CHROME_PATH: ${{ steps.webui-browser.outputs.chrome-path }}
+        run: |
+          $unpacked = Get-ChildItem dist -Directory -Filter 'win-unpacked*' | Select-Object -First 1
+          $env:YINGZUO_WEBUI_EXE = (Get-ChildItem $unpacked.FullName -Filter '*.exe' | Where-Object Name -NotLike 'Uninstall*' | Select-Object -First 1).FullName
+          npm run check:webui
       - name: Validate and stage the exact release payload
         run: node tools/release-assets.cjs stage dist dist/release
       - uses: actions/upload-artifact@v4
