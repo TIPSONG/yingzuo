@@ -43,7 +43,7 @@ class ReferenceIndex {
     const name = norm(item.name), base = path.posix.basename(name);
     const exact = [], possible = [];
     for (const r of this.refs) {
-      if (r.value === name) exact.push(r);
+      if (r.value === name && !item.ambiguousName) exact.push(r);
       else if (path.posix.basename(r.value) === base) possible.push(r);
     }
     return {exact, possible};
@@ -64,7 +64,7 @@ class ReferenceIndex {
   impact(item, action = 'remove') {
     const {exact, possible} = this.referencesTo(item);
     const group = list => Object.values(list.reduce((m, r) => { const k = `${r.kind}:${r.sourceId}`; (m[k] ??= {kind: r.kind, sourceId: r.sourceId, title: r.title, nodes: []}).nodes.push({nodeId: r.nodeId, nodeType: r.nodeType, field: r.field}); return m; }, {}));
-    return {action, resource: item.name, affected: group(exact), possiblyAffected: group(possible), safe: exact.length === 0,
+    return {action, resource: item.name, affected: group(exact), possiblyAffected: group(possible), safe: exact.length === 0 && !(item.ambiguousName && possible.length),
       note: action === 'move' ? '移动后这些引用需要改成新路径或在 Comfy 中重新选择。' : '移除后这些工作流将无法运行。'};
   }
 }

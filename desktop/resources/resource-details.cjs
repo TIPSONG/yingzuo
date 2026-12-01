@@ -97,6 +97,28 @@ function describeResource(item, overrides = {}) {
 class ResourceNotes {
   constructor(file) { this.file = file; this.data = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {version: 1, notes: {}}; }
   get(id) { return this.data.notes[id] ?? {}; }
+  save(next) { writeJsonAtomic(this.file, next); this.data = next; }
+  migrateLegacy(items) {
+    if (!Object.keys(this.data.notes).some(id => id.includes(':'))) return;
+    let next;
+    for (const item of items) {
+      const key = `${item.folder}:${item.name}`;
+      if (!Object.hasOwn((next ?? this.data).notes, key)) continue;
+      next ??= {...this.data, notes: {...this.data.notes}};
+      const old = next.notes[key];
+      // An ambiguous legacy note cannot be attributed even if only one copy remains in a later scan.
+      if (item.ambiguousName) next.unassigned = {...next.unassigned, [key]: old};
+      else next.notes[item.id] ??= old;
+      delete next.notes[key];
+    }
+    if (next) this.save(next);
+  }
+  move(from, to) {
+    if (from === to || !Object.hasOwn(this.data.notes, from)) return;
+    const notes = {...this.data.notes, [to]: this.data.notes[from]};
+    delete notes[from];
+    this.save({...this.data, notes});
+  }
   set(id, patch) {
     const allowed = ['usage', 'quantization', 'architecture', 'source', 'description', 'preview', 'triggerWords', 'recommendedWeight', 'title'];
     const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));

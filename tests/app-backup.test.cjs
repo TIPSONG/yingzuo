@@ -9,6 +9,65 @@ const {ensureLayout} = require('../desktop/repositories/data-root.cjs');
 const {Database} = require('../desktop/repositories/database.cjs');
 const A = require('../desktop/maintenance/app-backup.cjs');
 
+test('应用备份能恢复当前和历史收藏目录中的图片，只恢复登记的外部文件', async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-favorite-backup-'));
+  t.after(() => fs.rmSync(base, {recursive: true, force: true}));
+  const layout = ensureLayout(path.join(base, 'app'));
+  const db = Database.open(layout.database);
+  t.after(() => db.close());
+  const {FavoritesBoard} = require('../desktop/services/favorites.cjs');
+  const historical = path.join(base, 'old'), current = path.join(base, 'current');
+  fs.writeFileSync(path.join(layout.root, 'config.json'), JSON.stringify({paths: {favorites: current}}));
+  const entries = [];
+  for (const [i, favoritesDir] of [layout.favorites, historical, current].entries()) {
+    const board = new FavoritesBoard({db, favoritesDir, trashDir: layout.trash});
+    const file = path.join(base, 'source-' + i + '.gif');
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+    const bytes = Buffer.concat([gif.subarray(0, -1), Buffer.from([0x21, 0xfe, 1, i, 0, 0x3b])]);
+    fs.writeFileSync(file, bytes);
+    const entry = await board.add(file);
+    fs.unlinkSync(file);
+    entries.push({entry, bytes});
+  }
+  const neighbor = path.join(path.dirname(entries[2].entry.storedPath), 'unrelated.txt');
+  fs.writeFileSync(neighbor, 'before');
+  const {dir, record} = await A.createAppBackup({layout});
+  db.close();
+  fs.rmSync(historical, {recursive: true});
+  fs.unlinkSync(entries[0].entry.storedPath);
+  fs.writeFileSync(entries[2].entry.storedPath, 'new bytes');
+  fs.writeFileSync(neighbor, 'after');
+  await A.scheduleAppRestore(layout, dir);
+  const restored = await A.applyPendingAppRestore(layout);
+  assert.equal(restored.status, 'restored', restored.error);
+  for (const {entry, bytes} of entries) assert.deepEqual(fs.readFileSync(entry.storedPath), bytes);
+  assert.equal(fs.readFileSync(neighbor, 'utf8'), 'after');
+  assert.equal(JSON.stringify(record.sources).includes('unrelated.txt'), false);
+  const recovered = Database.open(layout.database);
+  try {
+    assert.deepEqual(new Set(recovered.all('SELECT stored_path FROM favorites').map(r => r.stored_path)), new Set(entries.map(e => e.entry.storedPath)));
+  } finally { recovered.close(); }
+  const external = record.sources.find(s => s.originalPath === entries[1].entry.storedPath);
+  fs.unlinkSync(path.join(dir, 'data', external.id));
+  assert.throws(() => A.checkClosure(dir, record), e => e.code === 'INTEGRITY' && /收藏副本/.test(e.message));
+});
+
+test('已登记的外部收藏丢失或内容发生变化时，不发布不完整的应用备份', async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-favorite-integrity-'));
+  t.after(() => fs.rmSync(base, {recursive: true, force: true}));
+  const layout = ensureLayout(path.join(base, 'app'));
+  const db = Database.open(layout.database);
+  const stored = path.join(base, 'registered.gif');
+  try {
+    db.run('INSERT INTO favorites (id, source_path, stored_path, content_hash, created_at) VALUES (?,?,?,?,?)',
+      'fav', path.join(base, 'source.gif'), stored, 'a'.repeat(64), new Date().toISOString());
+    await assert.rejects(A.createAppBackup({layout}), {code: 'NOT_FOUND'});
+    fs.writeFileSync(stored, 'changed');
+    await assert.rejects(A.createAppBackup({layout}), e => e.code === 'INTEGRITY' && /收藏副本/.test(e.message));
+    assert.deepEqual(A.listAppBackups(layout), []);
+  } finally { db.close(); }
+});
+
 test('应用数据备份包含数据库/工作区/模板/快照/参考图，不含凭据；下次启动前恢复并保留现场', async t => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-ab-')); t.after(() => fs.rmSync(d, {recursive: true, force: true}));
   const layout = ensureLayout(d);

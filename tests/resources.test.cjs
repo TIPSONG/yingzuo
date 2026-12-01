@@ -39,7 +39,7 @@ test('R01 解析 extra_model_paths.yaml 并按 folder 扫描、符号链接去�
   assert.deepEqual(parsed.vae, [path.join(ext, 'vae')]);
   assert.deepEqual(parsed.loras, [path.join(ext, 'loras'), path.join(ext, 'loras2'), ...(process.platform === 'win32' ? [path.join(ext, 'loras-link')] : [])]);
   const {items, duplicates} = scanModels({folderMap: buildFolderMap({comfyRoot: root})});
-  const names = items.map(i => i.id).sort();
+  const names = items.map(i => `${i.folder}:${i.name}`).sort();
   assert.deepEqual(names, ['diffusion_models:qwen-image-Q6_K.gguf', 'loras:style/ink.safetensors', 'vae:qwen_vae.safetensors']);
   assert.equal(duplicates.length, 1);
   // 只扫 API 报告存在的 folder

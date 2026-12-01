@@ -4,6 +4,7 @@
 // 符号链接按 realpath 去重；hash 在后台队列中计算，可取消。
 const fs = require('node:fs');
 const path = require('node:path');
+const {createHash} = require('node:crypto');
 const {sha256File} = require('../core/fs-atomic.cjs');
 const {AppError, CODES} = require('../core/errors.cjs');
 
@@ -16,6 +17,7 @@ const DEFAULT_FOLDERS = {
   model_patches: ['model_patches'], audio_encoders: ['audio_encoders'], LLM: ['LLM'],
 };
 const MODEL_EXT = new Set(['.ckpt', '.pt', '.pt2', '.bin', '.pth', '.safetensors', '.pkl', '.sft', '.gguf', '.onnx']);
+const physicalModelId = (folder, realPath) => `model-${createHash('sha256').update(`${folder}\0${realPath}`).digest('hex')}`;
 
 /** 解析 extra_model_paths.yaml 常见两级结构（无需完整 YAML 库）。 */
 function parseExtraModelPaths(text, yamlDir) {
@@ -84,7 +86,7 @@ function walkFiles(dir, visit, rel = '', seenDirs = new Set()) {
  */
 function scanModels({folderMap, apiFolders, token}) {
   const folders = apiFolders ? Object.keys(folderMap).filter(f => apiFolders.includes(f)) : Object.keys(folderMap);
-  const byReal = new Map(), items = [], duplicates = [];
+  const byReal = new Map(), realByName = new Map(), items = [], duplicates = [];
   for (const folder of folders) {
     for (const dir of folderMap[folder]) {
       if (!fs.existsSync(dir)) continue;
@@ -93,7 +95,10 @@ function scanModels({folderMap, apiFolders, token}) {
         if (!MODEL_EXT.has(path.extname(p).toLowerCase())) return;
         const real = fs.realpathSync(p);
         const key = `${folder}\0${real}`;
-        const item = {id: `${folder}:${rel}`, folder, name: rel, path: p, realPath: real, symlink: isLink || real !== path.resolve(p), size: st.size, mtime: st.mtime.toISOString(), format: path.extname(p).slice(1).toLowerCase(), sha256: null};
+        const nameKey = `${folder}:${rel}`;
+        if (!realByName.has(nameKey)) realByName.set(nameKey, real);
+        else if (realByName.get(nameKey) !== real) realByName.set(nameKey, null);
+        const item = {id: physicalModelId(folder, real), folder, name: rel, root: dir, path: p, realPath: real, symlink: isLink || real !== path.resolve(p), size: st.size, mtime: st.mtime.toISOString(), format: path.extname(p).slice(1).toLowerCase(), sha256: null};
         const prev = byReal.get(key);
         if (prev) {
           // 优先保留真实文件作为主条目，链接记为重复
@@ -105,6 +110,7 @@ function scanModels({folderMap, apiFolders, token}) {
       });
     }
   }
+  for (const item of items) item.ambiguousName = realByName.get(`${item.folder}:${item.name}`) === null;
   return {items, duplicates, folders};
 }
 
@@ -127,4 +133,4 @@ class HashQueue {
   }
 }
 
-module.exports = {scanModels, buildFolderMap, parseExtraModelPaths, folderNamesFromComfy, HashQueue, DEFAULT_FOLDERS, MODEL_EXT};
+module.exports = {scanModels, physicalModelId, buildFolderMap, parseExtraModelPaths, folderNamesFromComfy, HashQueue, DEFAULT_FOLDERS, MODEL_EXT};

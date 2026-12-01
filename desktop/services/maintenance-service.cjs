@@ -17,7 +17,7 @@ const {createBackup, readBackup, verifyBackup} = require('../maintenance/backup.
 const {RestoreEngine} = require('../maintenance/restore.cjs');
 const {collectManifest} = require('../maintenance/env-manifest.cjs');
 const ops = require('../maintenance/plugin-ops.cjs');
-const {buildFolderMap, scanModels} = require('../resources/model-scan.cjs');
+const {buildFolderMap, scanModels, physicalModelId} = require('../resources/model-scan.cjs');
 const {describeResource, ResourceNotes} = require('../resources/resource-details.cjs');
 const {ReferenceIndex} = require('../resources/reference-index.cjs');
 const {planQuickUse, applyPlan} = require('../resources/quick-use.cjs');
@@ -195,7 +195,17 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
   function folderMap() {
     return buildFolderMap({comfyRoot: comfyRoot()});
   }
-  const findItem = id => { const it = lastScan?.items.find(i => i.id === id); if (!it) throw new AppError(CODES.NOT_FOUND, '资源不存在，请重新扫描。'); return it; };
+  function findItem(id) {
+    const it = lastScan?.items.find(i => i.id === id);
+    if (it) return it;
+    const legacy = lastScan?.items.find(i => `${i.folder}:${i.name}` === id);
+    if (legacy?.ambiguousName) throw new AppError(CODES.CONFLICT, '多个模型目录内存在同名文件，请重新扫描并选择具体文件。');
+    if (!legacy) throw new AppError(CODES.NOT_FOUND, '资源不存在，请重新扫描。');
+    return legacy;
+  }
+  function moveNotes(folder, src, dest) {
+    if (folder) notes.move(physicalModelId(folder, src), physicalModelId(folder, fs.realpathSync(dest)));
+  }
   async function objectInfo() { try { const r = await fetchImpl(new URL('object_info', configRepo.config.comfy.url), {signal: AbortSignal.timeout(10000)}); return r.ok ? r.json() : null; } catch { return null; } }
 
   const trash = new TrashStore({trashDir: layout.trash});
@@ -253,12 +263,12 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
             keep('conflict', {src: j.src, dest: j.dest, reason}); continue;
           }
           if (has(j.tmp) && !tmpOk) { keep('needs-attention', {reason: '临时文件内容与移动记录不符，无法确认是中断副本还是其他程序的文件，已保留现场。', tmp: j.tmp}); continue; }
-          if (srcSame && destOk) { dropTmp(); fs.rmSync(j.src); drop('completed', {dest: j.dest}); continue; }
+          if (srcSame && destOk) { dropTmp(); fs.rmSync(j.src); moveNotes(j.folder, j.src, j.dest); drop('completed', {dest: j.dest}); continue; }
           if (srcSame && !has(j.dest)) { if (has(j.tmp)) fs.rmSync(j.tmp, {force: true}); drop('rolled-back', {src: j.src}); continue; }
           if (srcSame) { keep('conflict', {src: j.src, dest: j.dest, reason: '目标路径有不同内容，两份都已保留。'}); continue; }
           // 源不存在
-          if (destOk) { dropTmp(); drop('already-done', {dest: j.dest}); continue; }
-          if (!has(j.dest) && tmpOk) { fs.renameSync(j.tmp, j.dest); drop('completed-from-temp', {dest: j.dest}); continue; }
+          if (destOk) { dropTmp(); moveNotes(j.folder, j.src, j.dest); drop('already-done', {dest: j.dest}); continue; }
+          if (!has(j.dest) && tmpOk) { fs.renameSync(j.tmp, j.dest); moveNotes(j.folder, j.src, j.dest); drop('completed-from-temp', {dest: j.dest}); continue; }
           keep('needs-attention', {reason: '源已不存在且目标/临时文件不完整，已保留现场。', src: j.src, dest: j.dest});
         } catch (e) { logger?.warn('模型移动核对失败', {file, error: e.message}); keep('needs-attention', {error: e.message}); }
       }
@@ -345,15 +355,22 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
     'maintenance.updateComfy': async ({revision, updateDeps = true} = {}) => { if (!revision) throw new AppError(CODES.INVALID_ARGUMENT, '请指定目标版本（提交或标签）。'); return runTransaction(ops.updatePlan({repoDir: comfyRoot(), revision, python: configRepo.config.comfy.python, patchesDir: path.join(layout.root, 'patches'), title: `更新 ComfyUI 到 ${revision}`, kind: 'comfy-update', updateDeps})); },
     'maintenance.updatePlugin': async (name, {revision, updateDeps = true} = {}) => { if (!revision) throw new AppError(CODES.INVALID_ARGUMENT, '请指定目标版本。'); const repoDir = installedPlugin(path.join(comfyRoot(), 'custom_nodes'), name); return runTransaction(ops.updatePlan({repoDir, revision, python: configRepo.config.comfy.python, patchesDir: path.join(layout.root, 'patches'), title: `更新插件 ${name} 到 ${revision}`, kind: 'plugin-update', updateDeps})); },
     // ----- R01–R05 -----
-    'resources.scan': async () => { lastScan = scanModels({folderMap: folderMap()}); return {count: lastScan.items.length, duplicates: lastScan.duplicates, folders: lastScan.folders, items: lastScan.items.map(i => ({id: i.id, folder: i.folder, name: i.name, size: i.size, format: i.format, symlink: i.symlink}))}; },
-    'resources.detail': async id => { const it = findItem(id); const d = describeResource(it, notes.get(id)); const idx = buildIndex(); return {...d, references: idx.referencesTo(it)}; },
-    'resources.setNote': async (id, patch) => { findItem(id); return notes.set(id, patch ?? {}); },
-    'resources.hash': async id => { const it = findItem(id); it.sha256 = await hashFile(it.path); return {id, sha256: it.sha256}; },
+    'resources.scan': async () => {
+      lastScan = scanModels({folderMap: folderMap()});
+      const {items, duplicates, folders} = lastScan;
+      notes.migrateLegacy(items);
+      return {count: items.length, duplicates, folders, items: items.map(i => ({id: i.id, folder: i.folder, name: i.name, size: i.size, format: i.format, symlink: i.symlink, ...(i.ambiguousName ? {root: i.root} : {})}))};
+    },
+    'resources.detail': async id => { const it = findItem(id); const d = describeResource(it, notes.get(it.id)); const idx = buildIndex(); return {...d, references: idx.referencesTo(it)}; },
+    'resources.setNote': async (id, patch) => notes.set(findItem(id).id, patch ?? {}),
+    'resources.hash': async id => { const it = findItem(id); it.sha256 = await hashFile(it.path); return {id: it.id, sha256: it.sha256}; },
     'resources.references': async () => { const idx = buildIndex(); return lastScan ? idx.diagnose(lastScan.items) : {missing: [], relocated: [], ok: true, note: '请先扫描资源。'}; },
     'resources.impact': async (id, action = 'remove') => buildIndex().impact(findItem(id), action),
     'resources.quickUse': async (id, tabId, opts = {}) => {
       if (!taskService) throw new AppError(CODES.SERVICE_UNAVAILABLE, '任务服务不可用。');
-      const it = findItem(id); const res = describeResource(it, notes.get(id));
+      const it = findItem(id);
+      if (it.ambiguousName) return {available: false, reason: '多个模型目录中存在相同的工作流名称，ComfyUI 无法按目录指定此副本。请先为模型使用不同的相对名称。'};
+      const res = describeResource(it, notes.get(it.id));
       // RV08：确认时固定 tabId/revision；运行必须带回确认过的 revision，期间图变化则拒绝（不串图）
       if (opts.run && !Number.isInteger(opts.expectedRevision)) throw new AppError(CODES.INVALID_ARGUMENT, '缺少确认时的标签版本，请重新确认。');
       const c = await taskService.compile(tabId, opts.run ? {expectedRevision: opts.expectedRevision} : {});
@@ -415,14 +432,14 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
             } else fs.rmSync(it.path);
           } catch (e) { reason = `目标已建立，但无法安全删除源文件，已保留现场：${e.message}`; }
           lastScan = null;
-          if (!reason) return {moved: dest, method: 'rename', referencesChanged: false};
+          if (!reason) { moveNotes(it.folder, it.realPath, dest); return {moved: dest, method: 'rename', referencesChanged: false}; }
           fs.mkdirSync(movesDir, {recursive: true});
           fs.writeFileSync(path.join(movesDir, `${crypto.randomBytes(6).toString('hex')}.json`), JSON.stringify({src: it.path, dest, tmp, conflict: reason, at: now()}));
           return {moved: dest, method: 'rename', status: 'conflict', reason, sourceKept: fs.existsSync(it.path), referencesChanged: false};
         }
         fs.mkdirSync(movesDir, {recursive: true}); const journal = path.join(movesDir, `${crypto.randomBytes(6).toString('hex')}.json`);
         const srcStat = fs.statSync(it.path); const srcHash = await hashFile(it.path);
-        const jrec = {src: it.path, dest, tmp, sha256: srcHash, size: srcStat.size, at: new Date().toISOString()};
+        const jrec = {src: it.path, dest, tmp, folder: it.folder, sha256: srcHash, size: srcStat.size, at: new Date().toISOString()};
         fs.writeFileSync(journal, JSON.stringify(jrec));
         let created = false;
         try {
@@ -443,7 +460,7 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
         // C05：删除源之前重新核对源的身份与内容；变化则两份保留并记录冲突
         let same = false; try { const st = fs.statSync(it.path); same = st.size === srcStat.size && st.mtimeMs === srcStat.mtimeMs && await hashFile(it.path) === srcHash; } catch { same = false; }
         if (!same) { const reason = '复制期间源文件被修改或替换；已保留新的源文件和移动后的副本，请手动决定。'; fs.writeFileSync(journal, JSON.stringify({...jrec, conflict: reason})); lastScan = null; return {moved: dest, method: 'copy-verify', status: 'conflict', reason, sourceKept: true, referencesChanged: false}; }
-        fs.rmSync(it.path); fs.rmSync(journal, {force: true}); lastScan = null;
+        fs.rmSync(it.path); lastScan = null; moveNotes(it.folder, it.realPath, dest); fs.rmSync(journal, {force: true});
         return {moved: dest, method: 'copy-verify', sha256: srcHash, referencesChanged: false};
       } finally { lease?.(); release(); }
     },

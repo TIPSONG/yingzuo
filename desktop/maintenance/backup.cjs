@@ -59,13 +59,16 @@ function backupSqlite(src, dest, {driver} = {}) {
  * @param {{id:string,path:string,kind?:string}[]} o.sources  要备份的目录或文件（原绝对路径）
  * @param {{id:string,path:string}[]} [o.databases] SQLite 数据库
  */
-async function createBackup({backupRoot, manifest, sources = [], databases = [], id, excludeDirs = DEFAULT_EXCLUDE_DIRS, excludeExt = WEIGHT_EXTENSIONS, excludePaths = null, protectedPaths = [], databasesFirst = false, postCheck = null, copyImpl = null, bigFileBytes = 16 << 20, driver, token, hashImpl = sha256File, now = () => new Date().toISOString()}) {
+async function createBackup({backupRoot, manifest, sources = [], databases = [], id, excludeDirs = DEFAULT_EXCLUDE_DIRS, excludeExt = WEIGHT_EXTENSIONS, excludePaths = null, protectedPaths = [], databasesFirst = false, snapshotFiles = null, postCheck = null, copyImpl = null, bigFileBytes = 16 << 20, driver, token, hashImpl = sha256File, now = () => new Date().toISOString()}) {
   if (!sources.length && !databases.length) throw new AppError(CODES.INVALID_ARGUMENT, '备份内容为空。');
   // S06：备份根、journal、staging、回收区等不能位于被备份来源之内（也不能反过来包含来源）
   const inside = (a, b) => { const rel = path.relative(path.resolve(b), path.resolve(a)); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
-  for (const s of sources) for (const p of [backupRoot, ...protectedPaths].filter(Boolean)) {
-    if (inside(p, s.path) || inside(s.path, p)) throw new AppError(CODES.INVALID_PATH, `备份/恢复使用的目录 ${p} 与备份来源 ${s.path} 重叠，拒绝备份。`, {details: {source: s.path, conflict: p}});
-  }
+  const validateRoots = entries => {
+    for (const s of entries) for (const p of [backupRoot, ...protectedPaths].filter(Boolean)) {
+      if (inside(p, s.path) || inside(s.path, p)) throw new AppError(CODES.INVALID_PATH, `备份/恢复使用的目录 ${p} 与备份来源 ${s.path} 重叠，拒绝备份。`, {details: {source: s.path, conflict: p}});
+    }
+  };
+  validateRoots(sources);
   const exPaths = excludePaths ? new Set([...excludePaths].map(p => path.resolve(p))) : null;
   const backupId = id ?? `bk-${now().replace(/[:.]/g, '-')}`;
   const dir = path.join(backupRoot, backupId);
@@ -85,12 +88,15 @@ async function createBackup({backupRoot, manifest, sources = [], databases = [],
   }
   };
   const doSources = async () => {
-  for (const s of sources) {
+  const extra = snapshotFiles ? snapshotFiles(staging, record) : [];
+  validateRoots(extra);
+  for (const s of sources.concat(extra)) {
     if (!s.id || seen.has(s.id) || !/^[\w.-]+$/.test(s.id)) throw new AppError(CODES.INVALID_ARGUMENT, `来源 id 无效或重复：${s.id}`);
     seen.add(s.id);
     const abs = path.resolve(s.path);
     if (!fs.existsSync(abs)) throw new AppError(CODES.NOT_FOUND, `备份来源不存在：${abs}`);
-    const st = fs.statSync(abs);
+    const st = s.fileOnly ? fs.lstatSync(abs) : fs.statSync(abs);
+    if (s.fileOnly && !st.isFile()) throw new AppError(CODES.INVALID_PATH, `备份来源不是普通文件：${abs}`);
     const destBase = path.join(staging, 'data', s.id);
     const entry = {id: s.id, kind: s.kind ?? 'dir', originalPath: abs, isDirectory: st.isDirectory(), files: [], dirs: [], symlinks: [], excluded: [], bytes: 0};
     if (st.isDirectory()) {

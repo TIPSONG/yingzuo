@@ -15,7 +15,7 @@ async function doScan() {
   try {
     scan = await call(yz.resources.scan());
     const byFolder = {}; for (const i of scan.items) (byFolder[i.folder] ??= []).push(i);
-    q('#rs-models').innerHTML = `<p class="muted">共 ${scan.count} 个模型文件${scan.duplicates?.length ? ` · ${scan.duplicates.length} 组同名重复` : ''}</p>` + Object.entries(byFolder).map(([f, list]) => `<details><summary>${esc(f)}（${list.length}）</summary>${list.map(i => `<div class="row"><span>${esc(i.name)} <small class="muted">${size(i.size)} · ${esc(i.format ?? '')}${i.symlink ? ' · 链接' : ''}</small></span><button data-detail="${esc(i.id)}">详情</button></div>`).join('')}</details>`).join('');
+    q('#rs-models').innerHTML = `<p class="muted">共 ${scan.count} 个模型文件${scan.duplicates?.length ? ` · ${scan.duplicates.length} 个重复路径` : ''}</p>` + Object.entries(byFolder).map(([f, list]) => `<details><summary>${esc(f)}（${list.length}）</summary>${list.map(i => `<div class="row"><span>${esc(i.name)} <small class="muted">${size(i.size)} · ${esc(i.format ?? '')}${i.symlink ? ' · 链接' : ''}${i.root ? ` · ${esc(i.root)}` : ''}</small></span><button data-detail="${esc(i.id)}">详情</button></div>`).join('')}</details>`).join('');
   } catch (e) { q('#rs-models').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 async function openDetail(id) {
@@ -36,7 +36,7 @@ async function openDetail(id) {
   if (act.x === 'move') {
     if (!act.root) return toast('没有可选的目标目录。', true);
     const imp = await call(yz.resources.impact(id, 'move'));
-    if (!await confirmBox('移动模型', `<p>移动到 ${esc(act.root)}。ComfyUI 中的相对名称不变，${imp.affected.length} 个来源的引用无需修改。跨磁盘时先复制并校验 sha256 再删除原文件。</p>`)) return;
+    if (!await confirmBox('移动模型', `<p>移动到 ${esc(act.root)}。ComfyUI 中的相对名称不变，${imp.affected.length} 个来源的引用无需修改。${imp.possiblyAffected.length ? `另有 ${imp.possiblyAffected.length} 个来源按文件名匹配，请确认同名文件的加载顺序。` : ''}跨磁盘时先复制并校验 sha256 再删除原文件。</p>`)) return;
     const r = await call(yz.resources.moveModel(id, act.root)); toast(`已移动到 ${r.moved}`); return doScan();
   }
   if (act.x === 'quick') {

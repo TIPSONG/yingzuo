@@ -56,6 +56,63 @@ test('resources.scan/detail/references：引用来自草稿和任务快照', asy
   assert.ok(imp);
 });
 
+test('same Comfy name in two model roots selects the physical copy for detail, notes, hashing and moves', async () => {
+  const {root, ext, reopen, layout} = setup();
+  const name = 'style.safetensors';
+  const legacy = `loras:${name}`;
+  const original = path.join(root, 'models', 'loras', name);
+  const other = path.join(ext, 'loras', name);
+  const third = path.join(ext, 'third');
+  fs.mkdirSync(third);
+  fs.appendFileSync(path.join(root, 'extra_model_paths.yaml'), `third:\n  loras: ${third}\n`);
+  fs.writeFileSync(path.join(layout.root, 'resource-notes.json'), JSON.stringify({version: 1, notes: {[legacy]: {description: 'old note'}}}));
+  const api = reopen().methods;
+  const initial = (await api['resources.scan']()).items[0];
+  assert.equal((await api['resources.detail'](legacy)).description, 'old note');
+  fs.writeFileSync(other, 'second copy');
+  const copies = (await api['resources.scan']()).items;
+  assert.equal(new Set(copies.map(it => it.id)).size, 2);
+  assert.equal(copies[0].id, initial.id);
+  await assert.rejects(api['resources.moveModel'](legacy, third), {code: 'CONFLICT'});
+  const second = copies.find(it => it.id !== initial.id);
+  const detail = await api['resources.detail'](second.id);
+  assert.equal(detail.path, other);
+  assert.equal(detail.description, null);
+  assert.equal(detail.references.exact.length, 0);
+  assert.ok(detail.references.possible.length);
+  assert.equal(second.root, path.dirname(other));
+  assert.equal((await api['resources.detail'](initial.id)).description, 'old note');
+  await api['resources.setNote'](second.id, {description: 'second note'});
+  assert.equal((await api['resources.hash'](second.id)).sha256, require('node:crypto').createHash('sha256').update('second copy').digest('hex'));
+  assert.equal((await api['resources.quickUse'](second.id, 'tab')).available, false);
+  assert.equal((await api['resources.moveModel'](second.id, third)).moved, path.join(third, name));
+  assert.equal(fs.existsSync(other), false);
+  assert.ok(fs.readFileSync(original).equals(Buffer.alloc(64, 1)));
+  const moved = (await api['resources.scan']()).items.find(it => it.id !== initial.id);
+  assert.equal((await api['resources.detail'](moved.id)).description, 'second note');
+  assert.equal((await api['resources.detail'](initial.id)).description, 'old note');
+  await assert.rejects(api['resources.detail'](second.id), {code: 'NOT_FOUND'});
+});
+
+test('an ambiguous legacy note is retained without assigning it to the surviving model on a later scan', async () => {
+  const {ext, layout, reopen} = setup();
+  const legacy = 'loras:style.safetensors';
+  const file = path.join(layout.root, 'resource-notes.json');
+  fs.writeFileSync(file, JSON.stringify({version: 1, notes: {[legacy]: {description: 'unknown owner'}}}));
+  const other = path.join(ext, 'loras', 'style.safetensors');
+  fs.writeFileSync(other, 'second copy');
+  const scan = async () => {
+    const api = reopen().methods;
+    const {items} = await api['resources.scan']();
+    for (const item of items) assert.equal((await api['resources.detail'](item.id)).description, null);
+    return items.length;
+  };
+  assert.equal(await scan(), 2);
+  fs.unlinkSync(other);
+  assert.equal(await scan(), 1);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).unassigned[legacy].description, 'unknown owner');
+});
+
 test('禁用/启用插件走事务：拿环境锁、暂停队列、备份并记录 env_transactions', async () => {
   const {svc, root, db, paused} = setup();
   const r = await svc.methods['resources.disablePlugin']('node-a', '测试');

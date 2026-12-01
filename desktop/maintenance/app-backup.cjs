@@ -8,11 +8,15 @@ const {createBackup, readBackup, verifyBackup} = require('./backup.cjs');
 const {RestoreEngine} = require('./restore.cjs');
 const {AppError, CODES} = require('../core/errors.cjs');
 const {writeJsonAtomic} = require('../core/fs-atomic.cjs');
+const {isInside} = require('../core/paths.cjs');
+const {loadDriver} = require('../repositories/database.cjs');
 
 const DIRS = ['drafts', 'closed-workflows', 'templates', 'task-snapshots', 'task-submissions', 'references', 'favorites'];
 const FILES = [['workspace', 'workspace.json'], ['config', 'config.json'], ['reference-relations', 'reference-relations.json'], ['maintenance-holds', 'maintenance-holds.json']];
 const appBackupRoot = layout => path.join(layout.backups, 'app');
 const pendingFile = layout => path.join(layout.root, 'pending-app-restore.json');
+const favoriteRows = db => db.prepare('SELECT stored_path, content_hash FROM favorites').all();
+const pathKey = file => process.platform === 'win32' ? path.normalize(file).toLowerCase() : path.normalize(file);
 
 /** 备份根不能落在被备份目录内（去重嵌套）。 */
 function sourcesOf(layout) {
@@ -31,18 +35,31 @@ async function createAppBackup({layout, driver, now, hashImpl, barrier = async f
   return barrier(async () => {
     const sources = sourcesOf(layout);
     const databases = fs.existsSync(layout.database) ? [{id: 'app-db', path: layout.database}] : [];
+    let favorites = [];
     return createBackup({backupRoot: appBackupRoot(layout), sources, databases, databasesFirst: true, excludeDirs: new Set(), excludeExt: [], driver, ...(hashImpl ? {hashImpl} : {}), ...(now ? {now} : {}),
       manifest: {scope: 'app-data', excludes: ['credentials.json（系统加密，单独保存；模板/任务中的敏感输入在新机器上需重新填写）', '模型（外部资源）']},
-      postCheck: (staging, record) => checkClosure(staging, record, {driver, liveRefs: path.join(layout.root, 'references')})});
+      snapshotFiles: (staging, record) => {
+        const snapshot = record.databases.find(d => d.id === 'app-db');
+        if (!snapshot) return [];
+        const db = loadDriver(driver).open(path.join(staging, snapshot.file), {readonly: true});
+        try {
+          if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='favorites'").get()) favorites = favoriteRows(db);
+        } finally { db.close(); }
+        // 收藏位置以数据库快照为准，修改收藏目录不会搬走旧副本。
+        return favorites.filter(r => !sources.some(s => isInside(s.path, r.stored_path))).map(r => {
+          if (!path.isAbsolute(r.stored_path)) throw new AppError(CODES.INVALID_PATH, `收藏副本路径无效：${r.stored_path}`);
+          return {id: `favorite-${r.content_hash}`, kind: 'favorite-copy', path: r.stored_path, fileOnly: true};
+        });
+      },
+      postCheck: (staging, record) => checkClosure(staging, record, {driver, favorites, liveRefs: path.join(layout.root, 'references')})});
   });
 }
 /** 备份内引用闭包核对：返回缺失清单；非空时抛错。 */
-function checkClosure(staging, record, {driver, liveRefs = null} = {}) {
+function checkClosure(staging, record, {driver, liveRefs = null, favorites} = {}) {
   const missing = [];
   const has = (src, rel) => fs.existsSync(path.join(staging, 'data', src, ...rel.split('/')));
   const db = record.databases.find(d => d.id === 'app-db');
   if (db) {
-    const {loadDriver} = require('../repositories/database.cjs');
     const h = loadDriver(driver).open(path.join(staging, db.file), {readonly: true});
     try {
       const tables = new Set(h.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name));
@@ -51,7 +68,19 @@ function checkClosure(staging, record, {driver, liveRefs = null} = {}) {
         if (!has('templates', r.graph_ref)) missing.push(`模板图 ${r.graph_ref}`);
         if (r.form_schema_ref && !has('templates', r.form_schema_ref.split('#')[0])) missing.push(`模板表单 ${r.form_schema_ref}`);
       }
+      if (favorites === undefined && tables.has('favorites')) favorites = favoriteRows(h);
     } finally { h.close(); }
+  }
+  if (favorites?.length) {
+    const required = new Map(favorites.map(r => [pathKey(r.stored_path), r.content_hash]));
+    for (const source of record.sources) {
+      if (!required.size) break;
+      for (const file of source.files) {
+        const key = pathKey(path.join(source.originalPath, file.rel));
+        if (required.get(key) === file.sha256 && fs.existsSync(path.join(staging, 'data', source.id, file.rel))) required.delete(key);
+      }
+    }
+    for (const key of required.keys()) missing.push(`收藏副本 ${key}`);
   }
   const rel = record.sources.find(x => x.id === 'reference-relations');
   if (rel) {

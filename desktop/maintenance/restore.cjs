@@ -150,7 +150,10 @@ class RestoreEngine {
       return;
     }
     const base = path.join(j.backupDir, 'data', s.id);
-    if (!s.isDirectory) { fs.copyFileSync(base, item.staged); return; }
+    if (!s.isDirectory) {
+      fs.mkdirSync(path.dirname(item.staged), {recursive: true});
+      fs.copyFileSync(base, item.staged); return;
+    }
     fs.mkdirSync(item.staged, {recursive: true});
     for (const d of s.dirs) fs.mkdirSync(path.join(item.staged, d), {recursive: true});
     for (const f of s.files) fs.copyFileSync(path.join(base, f.rel), path.join(item.staged, f.rel));
