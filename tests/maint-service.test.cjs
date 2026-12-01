@@ -197,7 +197,7 @@ test('更新 ComfyUI 备份内置 venv 只遍历一次，外置环境单独备�
   for (const envDir of [path.join(root, '.venv'), path.join(base, 'other-venv')]) {
     fs.mkdirSync(envDir);
     const plan = ops.updatePlan({repoDir:root, revision:'v1', python:path.join(envDir,'Scripts','python.exe')});
-    assert.deepEqual(plan.roots, envDir === path.join(root, '.venv') ? [root] : [root, fs.realpathSync(envDir)]);
+    assert.deepEqual(plan.roots, envDir === path.join(root, '.venv') ? [root] : [root, fs.realpathSync.native(envDir)]);
   }
 });
 

@@ -88,13 +88,14 @@ function updatePlan({repoDir, revision, python = null, patchesDir, title, kind =
   if (!fs.existsSync(path.join(repoDir, '.git'))) throw new AppError(CODES.UNSUPPORTED, '不是 Git 仓库，无法按 revision 更新。');
   const envDir = updateDeps ? pythonEnvDir(python) : null;
   // 普通内置 venv 已随仓库目录备份。指向外部卷的 venv 仍需独立快照。
-  const physicalEnv = envDir && fs.existsSync(envDir) ? fs.realpathSync(envDir) : null;
-  const extraRoots = physicalEnv && !within(fs.realpathSync(repoDir), physicalEnv) ? [physicalEnv] : [];
+  const physicalRepo = fs.realpathSync.native(repoDir);
+  const physicalEnv = envDir && fs.existsSync(envDir) ? fs.realpathSync.native(envDir) : null;
+  const extraRoots = physicalEnv && !within(physicalRepo, physicalEnv) ? [physicalEnv] : [];
   const plan = {title: title ?? `更新 ${path.basename(repoDir)}`, kind, target: repoDir, roots: [repoDir, ...extraRoots], backupRoots: extraRoots, requiredBytes: 256 * 1024 * 1024, pending: null,
     async stage(ctx) {
-      const gitDir = (await git(repoDir, ['rev-parse', '--absolute-git-dir'])).stdout;
-      const commonDir = (await git(repoDir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout;
-      if (![gitDir, commonDir].every(dir => within(fs.realpathSync(repoDir), fs.realpathSync(dir)))) {
+      const metadata = await git(repoDir, ['rev-parse', '--path-format=relative', '--git-dir', '--git-common-dir']);
+      const dirs = metadata.stdout.split(/\r?\n/);
+      if (!dirs.every(dir => within(physicalRepo, fs.realpathSync.native(path.resolve(repoDir, dir))))) {
         throw new AppError(CODES.UNSUPPORTED, '此检出使用目录外的 Git 元数据，维护备份无法恢复其 HEAD 和索引。请在管理该工作树的 Git 仓库更新。');
       }
       if (fetch) await git(repoDir, ['fetch', '--quiet', '--tags', 'origin'], {timeoutMs: 300000});
