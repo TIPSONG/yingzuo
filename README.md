@@ -10,7 +10,7 @@
 <p align="center">
   <strong><a href="https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/Yingzuo-Setup-0.1.0-alpha.2-x64.exe">下载安装版</a></strong> &nbsp;·&nbsp;
   <a href="https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/Yingzuo-Portable-0.1.0-alpha.2-x64.exe">下载便携版</a> &nbsp;·&nbsp;
-  <a href="https://github.com/TIPSONG/yingzuo/releases/tag/v0.1.0-alpha.2">Alpha 2 发布说明</a>
+  <a href="https://github.com/TIPSONG/yingzuo/releases/tag/v0.1.0-alpha.2">更新说明</a>
 </p>
 
 <picture>
@@ -18,7 +18,7 @@
   <img src="./docs/images/workbench-light.webp" width="1440" alt="映作作品查看器。左侧是一张示例人像，右侧显示提示词、种子、模型，以及收藏、定位文件和导出按钮。">
 </picture>
 
-<p align="center"><em>Alpha 2 作品查看器 · 使用仓库示例图片和示例数据</em></p>
+<p align="center"><em>Alpha 2 作品查看器 · 仓库示例数据</em></p>
 
 ## 下载与运行
 
