@@ -98,9 +98,11 @@ async function exercise() {
     const answer = await until(() => answers.shift(), 'native dialog result');
     if (action === 'cancel') { assert.equal(answer.canceled, true); assert.equal(await ui(value), original); }
     else {
-      assert.equal(answer.canceled, false); assert.deepEqual(answer.filePaths, [fixture]);
-      await until(async () => await ui(value) === fixture, 'selected path in settings');
-      assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.YINGZUO_DATA_ROOT, 'config.json'), 'utf8')).comfy.python, fixture);
+      assert.equal(answer.canceled, false); assert.equal(answer.filePaths.length, 1);
+      const selected = answer.filePaths[0];
+      assert.equal(fs.realpathSync.native(selected), fs.realpathSync.native(fixture));
+      await until(async () => await ui(value) === selected, 'selected path in settings');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.YINGZUO_DATA_ROOT, 'config.json'), 'utf8')).comfy.python, selected);
     }
     results.push('dialog-' + action);
     console.log('PASS native file dialog ' + action);
