@@ -17,9 +17,19 @@ if (target) {
   app.whenReady().then(() => runSmoke(target, {app, safeStorage: require('electron').safeStorage})).then(ok => finish(ok ? 0 : 1), () => finish(1));
 } else {
   const {app} = require('electron');
+  const webui = process.argv.includes('--webui');
+  const stop = webui && process.argv.includes('--webui-stop');
   // 与 main.cjs 一致的开发期 userData（锁按 userData 计算）
-  if (!app.isPackaged) app.setPath('userData', path.join(path.resolve(__dirname, '..'), '.local', 'electron-profile'));
-  if (!app.requestSingleInstanceLock()) app.quit();
+  if (webui) {
+    try {
+      const {invite} = require('./services/acceptance-host.cjs').prepareAcceptance(app);
+      if (!stop) console.log(`映作 WebUI 配对入口：${invite}`);
+    } catch (error) { console.error(error.message); app.exit(1); return; }
+  } else if (!app.isPackaged) app.setPath('userData', path.join(path.resolve(__dirname, '..'), '.local', 'electron-profile'));
+  if (!app.requestSingleInstanceLock({webuiAction: stop ? 'stop' : 'pair'}) || stop) app.quit();
+  else if (webui) {
+    try { require('./main.cjs'); } catch (error) { console.error(error.message); app.exit(1); }
+  }
   else {
     // R13：已登记的应用数据恢复在打开数据库之前执行（没有登记时同步继续）
     // RV05：恢复前不调用 ensureLayout（不重建受恢复目录）；恢复成功后 main.cjs 再创建布局

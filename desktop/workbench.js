@@ -25,6 +25,7 @@ function renderState(){
  else if(snapshot&&tab)$('#graph-info').textContent=`${snapshot.graph?.nodes?.length||0} 个顶层节点 · ${snapshot.nodes?.length||0} 个已读取节点（含子图）`;
  else $('#graph-info').textContent='打开一个工作流开始验证';
  $('#transport').textContent=current.transportConnected?'WebSocket 已连接':'WebSocket 未连接';
+ document.dispatchEvent?.(new Event('yingzuo-editor-state'));
  reportBounds();
 }
 function accept(result,fields=true){
@@ -52,6 +53,7 @@ async function run(operation,message,fields=true,isCurrent=()=>true){
  finally{busy=false;renderState();}
 }
 async function requireConnection(){if(!current.connected)accept(await api.connect());}
+async function openDraft(operation){if(!api.offlineDrafts)await requireConnection();return operation();}
 // S07：模板保存了自定义表单时，左侧正式参数面板按表单显示（中文名、分组、顺序），修改经同一桥接写回 UI 根图。
 // C06：面板缓存身份 {tabId, revision, templateId, templateVersionId}；任一变化即失效，只接受所属标签与版本的异步响应。
 let formPanel=null,formSeq=0,formKey=null;
@@ -112,7 +114,7 @@ function bindEditorAction(element,action){
  });
  element.addEventListener('click',event=>{if(!busy)return afterParameterEdit(()=>action(event));});
 }
-bindEditorAction($('#templates'),event=>{const button=event.target.closest('[data-template]');if(button)return run(async()=>{await requireConnection();return api.openTemplate(button.dataset.template);},'已打开真实工作流。');});
+bindEditorAction($('#templates'),event=>{const button=event.target.closest('[data-template]');if(button)return run(()=>openDraft(()=>api.openTemplate(button.dataset.template)),'已打开真实工作流。');});
 bindEditorAction($('#tabs'),event=>{
  const tab=event.target.closest('[data-tab]'),close=event.target.closest('[data-close]');
  if(tab)return run(()=>api.activateTab(tab.dataset.tab),'工作副本已切换。');
@@ -123,8 +125,8 @@ bindEditorAction($('#connect'),()=>run(()=>api.connect(),'真实 ComfyUI 已连�
 const saveDraft=()=>run(()=>api.save(),'当前工作区已保存。',false);
 bindEditorAction($('#save'),saveDraft);
 bindEditorAction($('#export'),()=>run(()=>api.exportWorkflow(),'JSON 副本已导出。',false));
-bindEditorAction($('#import'),()=>run(async()=>{await requireConnection();return api.importWorkflow();},'已导入工作流。'));
-bindEditorAction($('#blank'),()=>run(async()=>{await requireConnection();return api.newBlank();},'已创建零节点工作副本。'));
+bindEditorAction($('#import'),()=>run(()=>openDraft(()=>api.importWorkflow()),'已导入工作流。'));
+bindEditorAction($('#blank'),()=>run(()=>openDraft(()=>api.newBlank()),'已创建零节点工作副本。'));
 bindEditorAction($('#duplicate'),()=>{const from=current.activeId;return run(async()=>{const r=await api.duplicateTab();const to=r?.state?.activeId;if(from&&to&&to!==from)await window.yingzuo?.tasks?.copyRefs(from,to);return r;},'已创建独立副本（含参考图选择）。');});
 bindEditorAction($('#preview'),()=>run(()=>api.showPreview(),'当前是 A 测界面，点击“创作工作区”返回真实编辑器。',false));
 bindEditorAction($('#editor-home'),()=>run(()=>api.showEditor(),'已返回桌面创作工作区。'));

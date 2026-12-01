@@ -134,16 +134,28 @@ function bridgeRuntime(operation, payload, app) {
     }, error => fail('COMPILE_FAILED', String(error?.message ?? error)));
   }
   if (operation === 'convertApi') {
-    // E05：在本标签已绑定的原生工作流里调用官方 loadApiJson，完成后重新绑定同一文档。
     if (typeof app.loadApiJson !== 'function') return fail('CONVERT_UNAVAILABLE', '当前 ComfyUI 前端没有 loadApiJson，无法把 API 格式转换为可视图；原文件已保留。');
     if (typeof payload.expectedName !== 'string' || !identityMatches() || !state.canvasBound) return changedWorkflow();
-    const binding = state.workflows.get(payload.expectedName);
+    // 1.53.6 uses this filename to select the native workflow. Even when it reuses
+    // the same temporary workflow, rebuilding the graph assigns a new document ID.
+    const owner = store.activeWorkflow, path = owner.path, key = owner.key;
+    if (typeof key !== 'string' || !key || path !== 'workflows/' + key) return changedWorkflow();
+    const expectedEpoch = state.nativeEpoch + 1;
     state.loading = true;
-    return Promise.resolve().then(() => app.loadApiJson(payload.prompt, payload.fileName || 'api.json')).then(() => {
-      if (!matchesBinding(binding, store?.activeWorkflow)) return changedWorkflow();
-      state.canvasBound = true;
-      return snapshot();
-    }, error => fail('CONVERT_FAILED', String(error?.message ?? error))).finally(() => { state.loading = false; });
+    state.canvasBound = false;
+    return (async () => {
+      try {
+        await app.loadApiJson(payload.prompt, key);
+        // Both owner reads come from the same store getter. A different workflow
+        // at the same path, a competing native load, or a partial graph stays unbound.
+        if (nativeLoading() || state.nativeEpoch !== expectedEpoch || store.activeWorkflow !== owner ||
+            owner.path !== path || app.rootGraph !== root || !documentId(owner) || root.id !== documentId(owner)) return changedWorkflow();
+        state.workflows.set(payload.expectedName, bindWorkflow(owner));
+        state.canvasBound = true;
+        return snapshot();
+      } catch (error) { return fail('CONVERT_FAILED', String(error?.message ?? error)); }
+      finally { state.loading = false; }
+    })();
   }
   if (operation === 'focus') {
     if (!identityMatches()) return changedWorkflow();
@@ -284,7 +296,7 @@ module.exports = {
   getCapabilitiesSource: () => source('capabilities'),
   loadGraphSource: ({ graph, name, workflowPath, documentId, viewport }) => source('load', { graph, name, workflowPath, documentId, viewport }),
   compileSource: ({ expectedName }) => source('compile', { expectedName }),
-  convertApiSource: ({ expectedName, prompt, fileName }) => source('convertApi', { expectedName, prompt, fileName }),
+  convertApiSource: ({ expectedName, prompt }) => source('convertApi', { expectedName, prompt }),
   focusNodeSource: ({ expectedName, scopePath, nodeId }) => source('focus', { expectedName, scopePath, nodeId }),
   snapshotSource: ({ expectedName } = {}) => source('snapshot', { expectedName }),
   applyParametersSource: ({ updates, expectedName }) => source('parameters', { updates, expectedName }),

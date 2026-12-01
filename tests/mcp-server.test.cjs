@@ -78,7 +78,11 @@ test('MCP: checks the local endpoint and credentials before dispatch, and enforc
   assert.equal(rejected.statusCode, 403);
   rejected.resume();
   assert.equal((await fetch(url + '/other', {headers})).status, 404);
-  assert.equal((await post({}, Buffer.alloc(1024 * 1024 + 1, 32))).status, 413);
+  const tooLarge = await post({}, Buffer.alloc(1024 * 1024 + 1, 32));
+  assert.equal(tooLarge.status, 413);
+  const error = await tooLarge.json();
+  assert.equal(error.jsonrpc, '2.0');
+  assert.equal(error.error.code, -32000);
   assert.equal(calls.length, 0);
 });
 

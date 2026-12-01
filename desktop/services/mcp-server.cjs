@@ -45,6 +45,15 @@ function createMcpServer({tools, token, port = 0}) {
       const match = /^Bearer ([A-Za-z0-9._~+/=-]+)$/i.exec(req.headers.authorization ?? '');
       if (!match || !timingSafeEqual(expected, digest(match[1]))) return reject(401, {'www-authenticate': 'Bearer realm="yingzuo"'});
       if (!accepting) return reject(503);
+      if (Number(req.headers['content-length']) > MAX_BODY) {
+        // Let the client finish writing while the 413 reaches it. Closing the socket
+        // with an unread upload on Windows can turn the response into ECONNRESET.
+        req.resume();
+        res.writeHead(413, {'content-type': 'application/json'}).end(JSON.stringify({
+          jsonrpc: '2.0', id: null, error: {code: -32000, message: `Payload Too Large: Request body must not exceed ${MAX_BODY} bytes`},
+        }));
+        return;
+      }
       dispatch(req, res).catch(() => {
         if (!res.headersSent && !res.destroyed) reject(500);
         else res.destroy();

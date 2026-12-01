@@ -120,6 +120,16 @@ npm run desktop
 
 桌面工作区单图上限 8 MB，最多 20 个标签。API 格式工作流需要连接 ComfyUI，由其接口重建可视图；不支持的参数控件仍在节点画布编辑。真实 Gemma 节点名称、输入契约及模型兼容性仍需在目标环境核对。
 
+### 后台浏览器验收
+
+在开发分支运行 `npm run webui`，Windows 也可双击 [Start-WebUI.cmd](./Start-WebUI.cmd)。打开终端提示的 `Open-WebUI.html`，浏览器会与本机验收实例配对。再次运行启动命令会生成新的单次入口，已配对的浏览器仍可使用。用 `npm run webui:stop` 或 `Start-WebUI.cmd stop` 结束验收。包含此功能的 Windows 应用可用 `--webui` 启动，`--webui --webui-stop` 停止。
+
+ComfyUI 未启动时，可以在浏览器内新建草稿，导入、保存和导出 UI 格式的 JSON。连接后可以操作节点画布和参数表单、转换 API JSON、上传参考图、运行任务并检查图库。验收使用相同的工作台、任务调度器和图库代码。画布输入只发给隐藏的验收窗口，桌面应用可以继续操作自己的标签。托盘、安装卸载、系统文件对话框和服务维护仍需在桌面验收。
+
+服务仅监听 `127.0.0.1` 的随机端口。开发版的草稿、数据库、浏览器配置和配对文件位于 `.local/webui/`，安装版默认位于 `%APPDATA%\Yingzuo-WebUI\`。可用 `YINGZUO_WEBUI_HOME` 另选验收目录。默认连接本机 8188 的 ComfyUI；如需与日常绘图分开，先启动另一套 ComfyUI，再设置 `YINGZUO_WEBUI_COMFY_URL` 指向它。选用同一个后端时，显存、出图目录及 ComfyUI 自己保存的数据仍由双方共用。
+
+`npm run check:webui` 会用临时数据目录启动真实 Electron 和无头 Chrome，检查配对、界面导航和草稿恢复。设置专用的 `YINGZUO_WEBUI_COMFY_URL` 后，可运行 `npm run check:webui -- --generate` 验证画布和一项 64 × 64 的出图任务；将 `YINGZUO_WEBUI_TEST_OUTPUT` 指向该 ComfyUI 的输出目录可同时检查作品关联。
+
 ### 自动检查
 
 ```powershell
@@ -214,7 +224,7 @@ assets/                       标识和示例图片
 - [Grovebot 历史交接记录](./docs/development/交接-下一个agent.md)
 - [交付记录](./docs/development/交付记录.md)
 - [产品规格](./docs/产品规格.md)
-- [排期总览 Issue #1](https://github.com/TIPSONG/yingzuo/issues/1) 与 [项目 Issues](https://github.com/TIPSONG/yingzuo/issues)
+- [项目 Issues](https://github.com/TIPSONG/yingzuo/issues)
 - [A 测预览说明](./docs/A测预览说明.md)
 - [P0 接入研究（历史）](./docs/research/P0桌面接入验证.md)
 - [Gemma 集成说明](./docs/Gemma集成说明.md)

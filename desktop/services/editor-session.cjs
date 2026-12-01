@@ -173,7 +173,7 @@ async function connect() {
       ses.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
       ses.setPermissionCheckHandler(()=>false);
       configureDownloads(ses);
-      comfyView = new WebContentsView({webPreferences:{session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
+      comfyView = new WebContentsView({webPreferences:{session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false,...(env.acceptance ? {disableDialogs:true,disableBlinkFeatures:'FileSystemAccessLocal',offscreen:true} : {})}});
       window.contentView.addChildView(comfyView); comfyView.setVisible(false);
       protectView(comfyView,isComfyPage,()=>{editorCrashed=true;disconnectEditor();notify({error:'编辑器进程已退出，已保存的草稿保留。请重新连接。'});});
       // E10：原生视图获得焦点时快捷键不经过工作台页面，这里统一拦截。
@@ -280,11 +280,15 @@ async function importText(text,name){
   const folder=path.join(paths.root,'imports');fs.mkdirSync(folder,{recursive:true});
   const original=path.join(folder,`${Date.now()}-${randomUUID()}-${Store.safeName(info.name)}.api.json`);
   fs.writeFileSync(original,JSON.stringify(archived,null,2),{flag:'wx'});
-  if(!connected)throw new Error(`这是 API 格式工作流，需要连接 ComfyUI 才能用官方转换重建可视图。原文件已保存：${original}`);
+  if(!connected){
+    const message=`这是 API 格式工作流，需要连接 ComfyUI 才能用官方转换重建可视图。原文件已保存：${original}`;
+    if(!env.acceptance)throw new Error(message);
+    try { await connect(); } catch(error) { throw new Error(`${message}。连接失败：${error.message}`); }
+  }
   await newTab(`${info.name}（API 转换）`,{last_node_id:0,last_link_id:0,nodes:[],links:[],groups:[],config:{},extra:{},version:0.4});
   const tab=active();
   let converted;
-  try{converted=await execute(Bridge.convertApiSource({expectedName:expectedName(),prompt:info.apiPrompt,fileName:`${info.name}.json`}));}
+  try{converted=await execute(Bridge.convertApiSource({expectedName:expectedName(tab),prompt:info.apiPrompt}));}
   catch(error){throw new Error(`API 转换失败：${error.message}。已保留空白标签和原文件 ${original}，没有伪造连线。`);}
   keepSnapshot(converted,tab);persist();
   const check=ImportPipeline.compareConversion(info.apiPrompt,converted.nodes);
@@ -453,6 +457,7 @@ return {
   state, notify, enqueue, capture, saveCurrent, persist, layout, active, currentSnapshot, connect, disconnectEditor,
   attachWindow(w) { window = w; },
   setGraphPolicy, exportCopy, secureDisk,
+  acceptanceView: () => env.acceptance ? comfyView : null,
   graphPolicy: () => graphPolicy,
   setBounds(value) { bounds = Store.validateBounds(value, window.getContentSize()); layout(); },
   get workspace() { return workspace; },
