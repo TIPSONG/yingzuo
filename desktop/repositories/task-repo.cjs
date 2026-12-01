@@ -51,6 +51,17 @@ class TaskRepository {
   }
   get(id) { return rowToTask(this.db.get('SELECT * FROM tasks WHERE id = ?', id)); }
   byPromptId(promptId) { return rowToTask(this.db.get('SELECT * FROM tasks WHERE comfy_prompt_id = ?', promptId)); }
+  /** 后端可能重新分配 prompt ID，同时保留提交时的 request ID。 */
+  knownBackendPromptIds(jobs) {
+    const ids = jobs.map(job => [job.promptId, job.requestId]);
+    const rows = this.db.all(`WITH jobs AS (
+      SELECT json_extract(value,'$[0]') AS prompt_id, json_extract(value,'$[1]') AS request_id FROM json_each(?)
+    )
+    SELECT comfy_prompt_id AS prompt_id FROM tasks WHERE comfy_prompt_id IN (SELECT prompt_id FROM jobs)
+    UNION ALL
+    SELECT jobs.prompt_id FROM jobs JOIN tasks ON tasks.request_id = jobs.request_id`, JSON.stringify(ids));
+    return new Set(rows.map(row => row.prompt_id));
+  }
   snapshotOf(task) { return this.snapshots.get(task.snapshotRef, task.snapshotHash); }
   /** 状态转移（校验状态机）+ 附加字段 + 事件，单事务。 */
   transition(id, to, {reason = null, data, patch = {}} = {}) {

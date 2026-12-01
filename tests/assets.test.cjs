@@ -129,6 +129,30 @@ test('A01 扫描：分页、增量、文件消失标记、不移动原图、批�
   assert.equal(index.list().total, 6, '文件恢复后取消缺失标记');
 });
 
+test('重复扫描按批读取文件签名，修改单张图时只重建该条记录', async t => {
+  const {dir, out, db, index} = await setup();
+  t.after(() => { db.close(); fs.rmSync(dir, {recursive: true, force: true}); });
+  index.batch = 64;
+  index.now = () => '2026-12-01T00:00:00.000Z'; // 同一毫秒内的两次实际写入也应计数。
+  const png = await comfyPng();
+  for (let i = 0; i < 240; i++) fs.writeFileSync(path.join(out, `image-${i}.png`), png);
+  assert.equal((await index.scan()).indexed, 240);
+
+  const single = t.mock.method(db, 'get');
+  const bulk = t.mock.method(db, 'all');
+  const writes = t.mock.method(db, 'run');
+  const unchanged = await index.scan();
+  assert.equal(unchanged.seen, 240);
+  assert.equal(unchanged.indexed, 0);
+  assert.equal(writes.mock.callCount(), 0);
+  const reads = single.mock.callCount() + bulk.mock.callCount();
+  assert.ok(reads <= 8, `240 unchanged files required ${reads} SQLite reads`);
+
+  fs.appendFileSync(path.join(out, 'image-0.png'), Buffer.from([0]));
+  assert.equal((await index.scan()).indexed, 1);
+  assert.equal(writes.mock.callCount(), 1);
+});
+
 // Pause the scan at its first metadata read, after readdir has returned. A task can
 // finish and index its output in the meantime, just as it can with a real worker.
 async function scanWithTask(t) {

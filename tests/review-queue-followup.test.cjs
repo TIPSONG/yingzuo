@@ -8,6 +8,7 @@ const {Database} = require('../desktop/repositories/database.cjs');
 const {TaskRepository, SnapshotStore} = require('../desktop/repositories/task-repo.cjs');
 const {QueueService} = require('../desktop/services/queue-service.cjs');
 const {Mutex} = require('../desktop/core/locks.cjs');
+const {ComfyHttpClient} = require('../desktop/adapters/comfy-http.cjs');
 const {planBatch} = require('../shared/batch-plan.cjs');
 
 const snapshot = text => ({apiPrompt: {1: {class_type: 'CLIPTextEncode', inputs: {text}}}});
@@ -71,4 +72,94 @@ test('pending cancellation preserves a completed history result when execution w
   const result = await s.queue.cancel(task.id);
   assert.equal(result.state, 'succeeded');
   assert.equal(result.outputs[0].filename, 'done.png');
+});
+
+test('later local submissions wait for rediscovered jobs, including jobs known only by their request marker', async t => {
+  const s = setup(t);
+  const createUnknown = () => s.tasks.create({workflowId: 'w', snapshot: snapshot('earlier'), clientId: 'test', state: 'unknown'});
+  const known = createUnknown(), lostResponse = createUnknown();
+  s.tasks.setPromptId(known.id, 'known-by-prompt');
+  const running = [0, 'known-by-prompt', {}, {}, []];
+  const pending = [1, 'assigned-by-server', {}, {yingzuo: {requestId: lostResponse.requestId}}, []];
+  const other = [2, 'other-client', {}, {}, []];
+  let polls = 0, admittedAt;
+  const backend = [
+    {queue_running: [running], queue_pending: [pending, other]},
+    {queue_running: [], queue_pending: [pending]},
+    {queue_running: [], queue_pending: []},
+  ];
+  s.client.queue = async () => {
+    return backend[polls++] ?? backend[2];
+  };
+  const statuses = [];
+  s.queue.events = {emit(type, id, state) {
+    if (type === 'queue.state' && state.waiting) {
+      statuses.push({waiting: state.waiting, external: state.external, refreshed: s.queue.state().waiting});
+    }
+  }};
+  const submit = s.client.submit;
+  s.client.submit = args => { admittedAt = polls; return submit(args); };
+  const job = s.queue.enqueue({workflowId: 'w', snapshot: snapshot('next')});
+  await s.settle();
+  assert.equal(admittedAt, 3, 'the next submission must wait until both running and pending are empty');
+  assert.deepEqual(statuses, [
+    {waiting: 'external', external: [{promptId: 'other-client', running: false}], refreshed: 'external'},
+    {waiting: 'backend', external: [], refreshed: 'backend'},
+  ], 'rediscovered local jobs stay out of the external-job list');
+  assert.equal(s.queue.state().waiting, null);
+  assert.deepEqual(s.submissions, [job.requestId]);
+  assert.equal(s.tasks.get(job.id).state, 'succeeded');
+  assert.equal(s.tasks.get(lostResponse.id).state, 'unknown');
+});
+
+test('malformed HTTP 200 queue replies keep the task queued until ComfyUI confirms an empty queue', async t => {
+  const s = setup(t);
+  const invalid = [
+    null, {}, {queue_running: []}, {queue_pending: []}, {queue_running: [], queue_pending: {}},
+    {queue_running: [{}], queue_pending: []}, {queue_running: [], queue_pending: [[0, null]]},
+    {queue_running: [[0, 12]], queue_pending: []}, {queue_running: [], queue_pending: [[0, '']]},
+    {queue_running: [[0, '  ']], queue_pending: []},
+  ];
+  let polls = 0;
+  const http = new ComfyHttpClient('http://127.0.0.1:8188/', {fetchImpl: async () => {
+    const data = polls < invalid.length ? invalid[polls] : {queue_running: [], queue_pending: []};
+    polls++;
+    return Response.json(data);
+  }});
+  s.client.queue = () => http.queue();
+  const waits = [];
+  s.queue.sleep = async () => { waits.push({reason: s.queue.state().waiting, submissions: s.submissions.length}); };
+  const job = s.queue.enqueue({workflowId: 'w', snapshot: snapshot('next')});
+  await s.settle();
+  assert.equal(polls, invalid.length + 1);
+  assert.deepEqual(waits, invalid.map(() => ({reason: 'service', submissions: 0})));
+  assert.deepEqual(s.submissions, [job.requestId]);
+  assert.equal(s.tasks.get(job.id).state, 'succeeded');
+});
+
+test('a malformed queue cannot confirm deletion or override completed history during recheck', async t => {
+  const s = setup(t);
+  const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('deleted'), clientId: 'test'});
+  s.tasks.transition(job.id, 'preparing'); s.tasks.transition(job.id, 'submitting');
+  s.tasks.transition(job.id, 'submitted', {patch: {comfyPromptId: job.requestId}});
+  s.pending.push(job.requestId);
+  s.client.deleteQueued = async () => { s.client.queue = async () => ({}); };
+  await assert.rejects(s.queue.cancel(job.id), {code: 'CORRUPT_DATA'});
+  assert.equal(s.tasks.get(job.id).state, 'submitted');
+  s.history[job.requestId] = completed();
+  assert.equal((await s.queue.reconcile(job.id)).state, 'succeeded');
+  assert.deepEqual(s.submissions, []);
+});
+
+test('a submitted task keeps polling through repeated malformed queue replies until history confirms its result', async t => {
+  const s = setup(t);
+  const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('running'), clientId: 'test'});
+  s.tasks.transition(job.id, 'preparing'); s.tasks.transition(job.id, 'submitting');
+  s.tasks.transition(job.id, 'submitted', {patch: {comfyPromptId: job.requestId}});
+  let polls = 0;
+  s.client.queue = async () => { polls++; return {}; };
+  s.client.history = async () => polls < 2 ? {} : {[job.requestId]: completed()};
+  const task = await s.queue.follow(job.id);
+  assert.equal(task.state, 'succeeded');
+  assert.deepEqual(s.submissions, []);
 });

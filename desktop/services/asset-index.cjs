@@ -16,6 +16,7 @@ const canonical = (p, platform = process.platform) => { const r = path.resolve(p
 const idFor = p => crypto.createHash('sha1').update(canonical(p)).digest('hex').slice(0, 20);
 const tick = () => new Promise(r => setImmediate(r));
 const isGone = error => error.code === 'ENOENT' || error.code === 'ENOTDIR';
+const matchesStat = (row, st) => row.file_size === st.size && row.mtime === st.mtimeMs;
 
 class AssetIndex {
   /** roots: () => [{id, path}]；sharp 可注入（测试或缺少原生模块时为 null，缩略图返回 UNSUPPORTED）。 */
@@ -36,6 +37,10 @@ class AssetIndex {
   /** S09：扫描/监视用的异步版本——有 WorkerPool 时元数据在 worker 中读取。 */
   async indexFileAsync(file, opts = {}) {
     const pre = this._pre(file, opts); if (!pre || pre.done) return pre?.row ?? null;
+    return this._storeAsync(pre, opts);
+  }
+  async _storeAsync(pre, opts) {
+    const {file} = pre;
     let meta = {format: pre.format, metadata: {}};
     if (pre.kind === 'image') {
       if (this.pool) { try { meta = await this.pool.run('imageMeta', {file, maxBytes: this.maxReadBytes}, {signal: opts.signal}); } catch (e) { if (e.code === 'CANCELLED') throw e; meta = {format: pre.format, metadata: {readError: e.message}}; } }
@@ -53,7 +58,7 @@ class AssetIndex {
     if (!st.isFile()) return null;
     const id = idFor(file);
     const existing = this.db.get('SELECT * FROM assets WHERE id = ?', id);
-    if (existing && !force && existing.file_size === st.size && existing.mtime === st.mtimeMs && !existing.missing && !taskId && !extra) return {done: true, row: existing};
+    if (existing && !force && matchesStat(existing, st) && !existing.missing && !taskId && !extra) return {done: true, row: existing};
     return {file, ext, kind, st, id, format: ext.slice(1).replace('jpg', 'jpeg')};
   }
   _metaSync(file) {
@@ -79,6 +84,26 @@ class AssetIndex {
   }
   markMissing(file) { this.db.run('UPDATE assets SET missing = 1 WHERE id = ?', idFor(file)); }
 
+  async _scanBatch(files, opts) {
+    const ids = files.map(item => item.id);
+    const rows = this.db.all(`SELECT id, file_size, mtime FROM assets WHERE missing = 0 AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
+    const signatures = new Map(rows.map(row => [row.id, row]));
+    // 在同一轮事件循环完成此批签名比较；等待 worker 期间，任务或目录监视器仍可改写索引。
+    const changed = files.filter(({file, id}) => {
+      const row = signatures.get(id);
+      if (!row) return true;
+      try { const st = fs.statSync(file); return !st.isFile() || !matchesStat(row, st); }
+      catch { return true; }
+    });
+    let indexed = 0;
+    for (const {file} of changed) {
+      if (opts.signal?.aborted) throw new AppError(CODES.CANCELLED, '扫描已取消。');
+      const pre = this._pre(file, opts);
+      if (pre && !pre.done && await this._storeAsync(pre, opts)) indexed++;
+    }
+    return indexed;
+  }
+
   /** 全量／增量扫描。分批让出事件循环；未见到的同根记录标记 missing（不删除）。 */
   async scan({rootId = null, signal = null, onProgress = null} = {}) {
     if (this.scanning) return this.scanning;
@@ -93,6 +118,7 @@ class AssetIndex {
         else {
           const stack = [root.path];
           let n = 0;
+          let pending = [];
           while (stack.length) {
             if (signal?.aborted) throw new AppError(CODES.CANCELLED, '扫描已取消。');
             const dir = stack.pop();
@@ -102,13 +128,18 @@ class AssetIndex {
               const full = path.join(dir, ent.name);
               if (ent.isDirectory()) { stack.push(full); continue; }
               if (!ent.isFile() || !kindOf(path.extname(ent.name).toLowerCase())) continue;
-              unseen.delete(idFor(full)); stats.seen++;
-              const before = this.db.get('SELECT indexed_at FROM assets WHERE id = ?', idFor(full))?.indexed_at;
-              const rec = await this.indexFileAsync(full, {rootId: root.id, signal});
-              if (rec && rec.indexed_at !== before) stats.indexed++;
-              if (++n % this.batch === 0) { onProgress?.({...stats}); await tick(); }
+              const id = idFor(full);
+              unseen.delete(id); stats.seen++;
+              pending.push({file: full, id});
+              const reportProgress = ++n % this.batch === 0;
+              if (pending.length >= 128 || reportProgress) {
+                stats.indexed += await this._scanBatch(pending, {rootId: root.id, signal});
+                pending = [];
+              }
+              if (reportProgress) { onProgress?.({...stats}); await tick(); }
             }
           }
+          if (pending.length) stats.indexed += await this._scanBatch(pending, {rootId: root.id, signal});
         }
         for (const [id, file] of unseen) {
           try {

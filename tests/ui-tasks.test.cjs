@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '../desktop/ui/tasks.js'), '
 const tick = () => new Promise(r => setTimeout(r, 5));
 
 function el() { const ls = {}; return {disabled: false, hidden: false, textContent: '', innerHTML: '', addEventListener(n, f) { ls[n] = f; }, fire(n, e = {}) { return ls[n]?.(e); }}; }
-function setup({modalAnswers, form = {fields: null}, enhanceResult = {state: 'succeeded', text: '润色后', original: '原文'}, runImpl} = {}) {
+function setup({modalAnswers, form = {fields: null}, enhanceResult = {state: 'succeeded', text: '润色后', original: '原文'}, runImpl, queue = {}} = {}) {
   const els = new Map(); const q = s => { if (!els.has(s)) els.set(s, el()); return els.get(s); };
   const calls = []; let subscriber = null; const tasksList = [];
   const ok = data => Promise.resolve({ok: true, data});
@@ -21,7 +21,7 @@ function setup({modalAnswers, form = {fields: null}, enhanceResult = {state: 'su
       run: (tabId, opts) => { calls.push(['run', tabId, opts]); return runImpl ? runImpl(tabId, opts) : ok({id: 't1'}); },
       form: tabId => { calls.push(['form', tabId]); return ok({tabId, revision: 7, ...form}); },
       runBatch: (tabId, spec) => { calls.push(['runBatch', tabId, spec]); return ok({tasks: []}); },
-      list: () => ok({tasks: tasksList, queue: {}}),
+      list: () => ok({tasks: tasksList, queue}),
     },
     events: {subscribe: f => { subscriber = f; }},
   };
@@ -34,8 +34,21 @@ function setup({modalAnswers, form = {fields: null}, enhanceResult = {state: 'su
     setInterval: () => 0, setTimeout, clearTimeout, flushParameterEdit: async () => true, current: {activeId: 'A', connected: true, tabs: [{id: 'A', title: 'A图'}, {id: 'B', title: 'B图'}]},
   };
   vm.runInNewContext(`var current = this.current;\n${source}`, ctx);
-  return {q, calls, ctx, finish: () => { const task = {id: 'e1', state: 'succeeded', timestamps: {createdAt: new Date().toISOString()}}; tasksList.push(task); subscriber({type: 'tasks.changed', resourceId: task.id, data: task}); }};
+  return {q, calls, ctx, emit: subscriber, finish: () => { const task = {id: 'e1', state: 'succeeded', timestamps: {createdAt: new Date().toISOString()}}; tasksList.push(task); subscriber({type: 'tasks.changed', resourceId: task.id, data: task}); }};
 }
+
+test('创作页和队列页显示先前任务占用后端，恢复提交时清除提示', async () => {
+  const s = setup({modalAnswers: [], queue: {waiting: 'backend', external: []}});
+  await tick();
+  assert.match(s.q('#run-hint').textContent, /先前提交的任务/);
+  assert.match(s.q('#queue-state').textContent, /先前提交的任务/);
+  s.emit({type: 'queue.state', data: {waiting: 'service', external: []}});
+  assert.match(s.q('#run-hint').textContent, /无法读取 ComfyUI 队列/);
+  assert.match(s.q('#queue-state').textContent, /无法读取 ComfyUI 队列/);
+  s.emit({type: 'queue.state', data: {waiting: null, external: []}});
+  assert.equal(s.q('#run-hint').textContent, '');
+  assert.doesNotMatch(s.q('#queue-state').textContent, /先前提交的任务/);
+});
 
 test('等待润色期间切到 B：采用结果仍提交到 A，且带原 revision', async () => {
   const s = setup({modalAnswers: ['原文', {action: 'adopt', text: '润色后'}]});

@@ -8,6 +8,7 @@ const {AppError, CODES, toIpcError} = require('../core/errors.cjs');
 const {CredentialStore} = require('../core/credentials.cjs');
 const {redact} = require('../core/logger.cjs');
 const {writeJsonAtomic} = require('../core/fs-atomic.cjs');
+const {parseQueue} = require('../adapters/comfy-http.cjs');
 const {probeComfy, probeLmStudio, findModel} = require('./service-probe.cjs');
 const {ComfyProcessManager} = require('./comfy-process.cjs');
 const {LmStudioAdapter} = require('./lmstudio.cjs');
@@ -62,10 +63,10 @@ function createApi(ctx) {
      锁内重新核实服务归属与后端队列（有其他来源任务或无法确认时拒绝）→ 执行 → 释放租约与锁。 */
   async function backendForeignJobs() {
     const q = await fetchImpl(new URL('queue', configRepo.config.comfy.url), {signal: AbortSignal.timeout(3000)}).then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
-    if (!Array.isArray(q?.queue_running) || !Array.isArray(q?.queue_pending) || [...q.queue_running, ...q.queue_pending].some(i => !Array.isArray(i) || typeof i[1] !== 'string' || !i[1])) throw new Error('后端队列格式无法确认');
+    const {running, pending} = parseQueue(q);
     // A known prompt ID may already be terminal in our DB while the backend
     // still owns it. Any remaining backend work blocks destructive operations.
-    return [...q.queue_running, ...q.queue_pending].map(i => i[1]);
+    return [...running, ...pending].map(i => i.promptId);
   }
   async function withEnvironmentGuard(name, fn, {force = false} = {}) {
     const release = locks.environment.tryAcquire(name);

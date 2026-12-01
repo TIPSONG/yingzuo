@@ -18,6 +18,7 @@ class QueueService {
     Object.assign(this, {tasks, client, gpuLock, events, logger, clientId, prepare, onTerminal, pollMs, externalWaitMs, sleep, now});
     this.paused = false; this.running = null; this.tokens = new Map(); this.external = new Map(); this.pumping = false; this.stopped = false; this.idleWaiters = []; this.leases = new Map(); this.leaseSeq = 0; this.ready = Promise.resolve(); this.followers = new Map(); this.starting = 0;
     this.terminalNotified = new Set();
+    this.waiting = null;
   }
   /* ---------- 入队 ---------- */
   enqueue({kind = 'generate', workflowId, snapshot, inputRevision, groupId = null}) {
@@ -65,7 +66,13 @@ class QueueService {
     }
     this.events?.emit('queue.state', null, this.state()); this.kick();
   }
-  state() { return {paused: this.paused, holds: [...this.leases.values()], runningTaskId: this.running, external: [...this.external.values()]}; }
+  state() { return {paused: this.paused, holds: [...this.leases.values()], runningTaskId: this.running, external: [...this.external.values()], waiting: this.waiting}; }
+  setWaiting(reason, error) {
+    if (!reason && !this.waiting) return;
+    this.waiting = reason;
+    if (reason !== 'external') this.external.clear();
+    this.events?.emit('queue.state', null, {...this.state(), ...(error && {error})});
+  }
   /** S01：提交屏障——任何 await 之后都要重检；被阻止时任务保持 queued。 */
   blocked(taskId) { return this.paused || this.leases.size > 0 || this.stopped || (taskId != null && this.tasks.get(taskId)?.state !== 'queued'); }
   settleIdle() { if (!this.activeTasks().length && !this.starting) { const w = this.idleWaiters.splice(0); w.forEach(r => r()); } }
@@ -81,7 +88,6 @@ class QueueService {
         if (!this.running && this.activeTasks().length) { await this.resumeActive(); continue; }
         const next = this.tasks.nextQueued();
         if (!next) break;
-        // 外部任务（ComfyUI 原生运行或其他客户端）存在时等待，不插队、不接管。
         let client;
         try { client = this.client(); } catch (e) { this.logger?.warn('queue: no client', {error: e.message}); break; }
         // S01：从查询后端队列起即计入 in-flight，waitForIdle 不会在此期间返回
@@ -90,20 +96,31 @@ class QueueService {
         try {
           let q;
           try { q = parseQueue(await client.queue()); }
-          catch (e) { this.events?.emit('queue.state', null, {...this.state(), waiting: 'service', error: e.message}); await this.sleep(this.externalWaitMs); continue; }
+          catch (e) { this.setWaiting('service', e.message); await this.sleep(this.externalWaitMs); continue; }
           if (this.blocked(next.id)) continue; // 等待期间取得了暂停租约 / 任务被取消
-          const foreign = [...q.running, ...q.pending].filter(i => !this.tasks.byPromptId(i.promptId) && !(i.requestId && this.findByRequest(i.requestId)));
-          this.external = new Map(foreign.map(i => [i.promptId, {promptId: i.promptId, running: q.running.some(r => r.promptId === i.promptId)}]));
-          if (foreign.length) { this.events?.emit('queue.state', null, {...this.state(), waiting: 'external'}); await this.sleep(this.externalWaitMs); continue; }
+          this.external.clear();
+          const jobs = [...q.running, ...q.pending];
+          if (jobs.length) {
+            // 后端仍有作业时一律等待，包括早先响应丢失、之后才出现在后端的本机作业。
+            const owned = this.tasks.knownBackendPromptIds(jobs);
+            const running = new Set(q.running.map(job => job.promptId));
+            for (const {promptId} of jobs) {
+              if (!owned.has(promptId)) this.external.set(promptId, {promptId, running: running.has(promptId)});
+            }
+            this.setWaiting(this.external.size ? 'external' : 'backend');
+            await this.sleep(this.externalWaitMs);
+            continue;
+          }
+          this.setWaiting(null);
           await this.runTask(next, client, drop);
         } finally { drop(); }
       }
     } finally {
+      this.setWaiting(null);
       this.pumping = false;
       this.settleIdle();
     }
   }
-  findByRequest(requestId) { return this.tasks.db.get('SELECT id FROM tasks WHERE request_id = ?', requestId) ? true : false; }
   async runTask(task, client, admitted = () => {}) {
     const token = new CancelToken(); this.tokens.set(task.id, token); this.running = task.id;
     const release = await this.gpuLock.acquire({owner: `task:${task.id}`});
@@ -194,8 +211,11 @@ class QueueService {
     try { client = this.client(); } catch (e) { this.tasks.transition(taskId, 'unknown', {reason: `无法核对：${e.message}`}); return this.tasks.get(taskId); }
     try {
       const candidates = [task.comfyPromptId, task.requestId].filter(Boolean);
-      const q = parseQueue(await client.queue());
-      const inQueue = [...q.running, ...q.pending].find(i => candidates.includes(i.promptId) || i.requestId === task.requestId);
+      const response = await client.queue();
+      let q, queueError;
+      // 格式错误不能证明任务已消失；仍可由独立的 history 确认终态。
+      try { q = parseQueue(response); } catch (error) { queueError = error; }
+      const inQueue = q && [...q.running, ...q.pending].find(i => candidates.includes(i.promptId) || i.requestId === task.requestId);
       if (inQueue) {
         const running = q.running.some(i => i.promptId === inQueue.promptId);
         this.tasks.transition(taskId, running ? 'running' : 'submitted', {reason: '在后端队列中找到', patch: {comfyPromptId: inQueue.promptId}});
@@ -210,6 +230,7 @@ class QueueService {
         const entry = parseHistoryEntry(raw);
         if (entry?.requestId === task.requestId && entry.state) { this.tasks.setPromptId(taskId, pid); this.tasks.transition(taskId, 'running', {reason: '按 extra_data 标记在历史中找到'}); this.finish(this.tasks.get(taskId), entry); return this.tasks.get(taskId); }
       }
+      if (queueError) throw queueError;
       this.tasks.transition(taskId, 'unknown', {reason: '队列与历史都没有该请求；无法证明是否已执行，未自动重发'});
     } catch (e) {
       this.tasks.transition(taskId, 'unknown', {reason: `核对失败：${e.message}`});
