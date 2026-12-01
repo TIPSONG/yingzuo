@@ -4,18 +4,18 @@
 
 面向 Windows 的本地 AI 绘图桌面应用，将服务启停、多工作流标签、节点编辑、参数表单、任务队列和作品管理放在一个窗口中。绘图由本机 ComfyUI 执行，提示词润色可连接 LM Studio。
 
-> **当前版本：0.1.0-alpha.1，开发分支 `feat/grovebot-impl`。**
-> Windows Alpha 已用 RTX 5080 Laptop 验证 Qwen Q6_K 文生图和双参考图编辑，并通过后台浏览器验证队列、图库和模板流程。本轮跳过提示词润色模型。[真机验收记录](./docs/development/2026-12-01-WebUI真机验收.md) · [待验收清单](./docs/development/待Codex验收.md) · [草稿 PR #11](https://github.com/TIPSONG/yingzuo/pull/11)
+> **Windows x64 预发布版 0.1.0-alpha.2，源码主分支为 `main`。**
+> Alpha 2 包含本地 AI 调用接口（MCP）和后台浏览器工作台。Qwen Q6_K 文生图与双参考图编辑已在 RTX 5080 Laptop 上实际出图，提示词润色仍待单独验证。[真机验收记录](./docs/development/2026-12-01-WebUI真机验收.md) · [验收清单](./docs/development/待Codex验收.md)
 
 ## 下载与运行
 
-前往 [0.1.0-alpha.1 Release](https://github.com/TIPSONG/yingzuo/releases/tag/v0.1.0-alpha.1) 下载 Alpha 预发布版：
+在 [Alpha 2 发布页](https://github.com/TIPSONG/yingzuo/releases/tag/v0.1.0-alpha.2) 下载适合自己的版本。
 
-- **安装版**：[Yingzuo-Setup-0.1.0-alpha.1-x64.exe](https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.1/Yingzuo-Setup-0.1.0-alpha.1-x64.exe)，按安装向导启动。
-- **便携版**：[Yingzuo-Portable-0.1.0-alpha.1-x64.exe](https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.1/Yingzuo-Portable-0.1.0-alpha.1-x64.exe)。如需将数据保存在程序旁，在 exe 同目录新建空文件 `portable.flag`，首次启动后使用该目录下的 `data/`。
-- `SHA256SUMS.txt` 和 `artifacts.json` 提供文件校验值；`smoke-result.json`、`init-result.json` 是打包后的自动自检结果。
+- **安装版**适合日常使用，运行后按向导安装。[下载安装版](https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/Yingzuo-Setup-0.1.0-alpha.2-x64.exe)
+- **便携版**可直接运行。如需将数据保存在程序旁，先在 exe 同目录新建空文件 `portable.flag`，再启动程序。数据会写入该目录下的 `data/`。[下载便携版](https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/Yingzuo-Portable-0.1.0-alpha.2-x64.exe)
+- 发布页附有 `SHA256SUMS.txt`、`artifacts.json` 和打包自检结果。可用 PowerShell 的 `Get-FileHash` 计算下载文件的 SHA-256，再与清单比对。[下载校验清单](https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt)
 
-这是 **Windows x64、未签名的 Alpha 构建**，不是已经完成真机验收的稳定版。应用不附带 ComfyUI、LM Studio、模型权重或 Python 环境；下载 exe 后无需安装 Node.js。
+这是**未签名的 Windows x64 测试版**。桌面应用包含自己的运行时。出图需要另行准备 ComfyUI、Python 环境和模型权重，使用 LM Studio 润色时再安装 LM Studio。
 
 首次打开后，在“设置”中填写实际的 ComfyUI 目录、Python 可执行文件、服务地址，以及需要时的 LM Studio CLI／API 地址。默认地址分别为 `http://127.0.0.1:8188/` 和 `http://127.0.0.1:1234/v1`；默认路径来自开发设备，需要按自己的安装位置修改。
 
@@ -25,7 +25,7 @@
 
 ## 用本地 AI 调用映作
 
-启用 MCP 后，可以在 LM Studio 等支持 MCP 工具调用的客户端里，让模型选择映作工作流、提交一张图并查看预览。此功能随开发分支提供。请使用含 MCP 的 Windows 构建（下载作业产物 `yingzuo-windows`），或按本文的源码步骤启动。公开的 Alpha 1 安装包早于这项功能。[Windows 开发构建](https://github.com/TIPSONG/yingzuo/actions/workflows/windows-build.yml?query=branch%3Afeat%2Fgrovebot-impl)
+Alpha 2 的安装版和便携版都内置 MCP 接口。启用后，可以在 LM Studio 等支持 MCP 工具调用的客户端里，让模型选择映作工作流、提交任务并查看预览。
 
 1. 打开映作的 **设置 → 本地 AI 接口（MCP）**，勾选 **允许本机 AI 调用映作**，点击 **保存设置**。看到监听地址后，点击 **复制客户端配置**。默认地址为 `http://127.0.0.1:17742/mcp`。
 2. 在 LM Studio 中打开 **Program → Install → Edit mcp.json**。首次配置可粘贴整段 JSON。如果已经配置了其他工具，只把复制内容里的 `yingzuo` 条目加入已有的 `mcpServers` 对象。保存后，在聊天中启用映作工具，选择支持工具调用的模型。[LM Studio 官方说明](https://lmstudio.ai/docs/app/mcp)
@@ -63,9 +63,13 @@
 
 导入诊断不会仅因“同为 GGUF”就判定模型可以互换。需要更换加载器、修改连线或跨架构时，不会只替换文件名；没有可靠候选时保留待核实状态。
 
-## 本轮修复与验证
+## 修复与验证
 
-2026-10-26 的后续程序修复覆盖队列／批量、服务归属、恢复文件与密钥保护、维护／模型移动、下载及作品文件操作，详见[本轮修复记录](./docs/development/2026-10-26程序问题修复记录.md)。下表保留公开 Alpha 1 对应提交的历史验证结果；后续修复仍在草稿 PR #11，尚未发布为新的 Release。
+**Alpha 2** 修复了任务取消与状态核对并发时丢失结果、分段下载误报完成、切换模板源后导入同名工作流，以及数据库备份源丢失时误报成功的问题。提交 `254e546` 在本机 Windows 上通过 670 项 Node 回归和 7 项 Python 基线。跨平台测试、Windows 安装升级、卸载、便携数据、托盘和打包版 WebUI 的检查结果可在 CI 中查看。[跨平台回归](https://github.com/TIPSONG/yingzuo/actions/runs/46618784051) · [Windows 打包与验收](https://github.com/TIPSONG/yingzuo/actions/runs/46618784292)
+
+2026-10-26 的修复涵盖批量队列、服务归属、恢复文件、模型移动和作品文件操作。[修复记录](./docs/development/2026-10-26程序问题修复记录.md)
+
+### Alpha 1 历史验证
 
 2026-10-15，代码基线 [`aab1998`](https://github.com/TIPSONG/yingzuo/commit/aab1998255f4bd6876f086e59fa1a72c578f1f2c) 完成 RR01–RR08 修复：
 
@@ -107,10 +111,10 @@
 
 ## 从源码开发
 
-需要 Node.js **22.12 或更新版本**。Electron **44.4.3**、依赖版本及锁文件随仓库维护。开发当前 Alpha 时使用 `feat/grovebot-impl` 分支：
+需要 Node.js **22.12 或更新版本**。主分支使用 Electron **44.4.3**，依赖版本由锁文件固定。要复现 Alpha 2 的源码，可在克隆后切换到标签 `v0.1.0-alpha.2`。
 
 ```powershell
-git clone --branch feat/grovebot-impl https://github.com/TIPSONG/yingzuo.git
+git clone --branch main https://github.com/TIPSONG/yingzuo.git
 cd yingzuo
 npm ci
 npm run desktop
@@ -122,7 +126,7 @@ npm run desktop
 
 ### 后台浏览器验收
 
-在开发分支运行 `npm run webui`，Windows 也可双击 [Start-WebUI.cmd](./Start-WebUI.cmd)。打开终端提示的 `Open-WebUI.html`，浏览器会与本机验收实例配对。再次运行启动命令会生成新的单次入口，已配对的浏览器仍可使用。用 `npm run webui:stop` 或 `Start-WebUI.cmd stop` 结束验收。包含此功能的 Windows 应用可用 `--webui` 启动，`--webui --webui-stop` 停止。
+Alpha 2 用户可以在命令行给映作的可执行文件加上 `--webui` 来启动后台工作台，用 `--webui --webui-stop` 停止。从源码运行时使用 `npm run webui`，Windows 也可双击 [Start-WebUI.cmd](./Start-WebUI.cmd)。在浏览器打开生成的 `Open-WebUI.html` 即可配对。再次运行启动命令会生成新的单次入口，已配对的浏览器仍可使用。源码版可用 `npm run webui:stop` 或 `Start-WebUI.cmd stop` 结束验收。
 
 ComfyUI 未启动时，可以在浏览器内新建草稿，导入、保存和导出 UI 格式的 JSON。连接后可以操作节点画布和参数表单、转换 API JSON、上传参考图、运行任务并检查图库。验收使用相同的工作台、任务调度器和图库代码。画布输入只发给隐藏的验收窗口，桌面应用可以继续操作自己的标签。托盘、安装卸载、系统文件对话框和服务维护仍需在桌面验收。
 
@@ -198,12 +202,9 @@ A 测预览中的润色、生成、队列、在线管理等属于演示交互，
 
 程序任务与审阅修复进入真机验收阶段；早期 P0–P7 天数估算属于历史规划，不再作为当前剩余排期。
 
-原 82 项任务现为 79 项程序完成、3 项有限支持，未进行人工验收的部分继续保留。各轮修复、测试和构建的对应提交见[当前状态与验证证据](./docs/development/当前状态与验证证据.md)；发布清单一致性另由 [Issue #16](https://github.com/TIPSONG/yingzuo/issues/16) 跟踪。
+原 82 项任务的开发记录列有 79 项程序完成、3 项有限支持。各轮修复、测试和构建都有对应的提交。[开发状态与验证证据](./docs/development/当前状态与验证证据.md)
 
-1. 在 Windows 上验证真实节点画布、多标签切换、表单与画布同步、快捷键、焦点和托盘退出。
-2. 核对 Gemma 节点与 LM Studio 契约，运行既有文生图、多图编辑及润色工作流，验证串行 GPU 队列和输出关联。
-3. 验证服务归属、外部 ComfyUI 任务、模型移动、更新失败恢复，以及 Windows 文件占用与 Worker 句柄释放。
-4. 完成安装／升级／便携数据、系统加密、深浅主题及大量作品浏览验收，再决定稳定版发布与 PR 合并。
+后台浏览器已验证节点画布出图、双图编辑、队列恢复、模板表单和图库导出。Windows 安装升级、便携数据、系统文件选择器与托盘均已在隔离环境验证。提示词润色模型的兼容性，以及实际桌面手势、外观和大图库的使用体验，仍可在目标设备继续验收。[Windows 真机记录](./docs/development/2026-12-01-WebUI真机验收.md) · [验收清单](./docs/development/待Codex验收.md)
 
 插件安装使用受限 Git 后端，尚未集成 ComfyUI-Manager；未知自定义节点在缺少定义缓存时的敏感字段识别仍有边界。更完整的限制、步骤与验收证据见下列项目资料。
 
