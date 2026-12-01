@@ -20,7 +20,7 @@ const groups = {
   settings: ['get', 'update'],
   tasks: ['preview', 'form', 'applyFormField', 'run', 'previewBatch', 'runBatch', 'enhance', 'enhanceResult',
     'list', 'get', 'pause', 'resume', 'cancel', 'retry', 'recheck', 'refs', 'setRefs', 'copyRefs', 'closedList', 'reopenClosed'],
-  templates: ['list', 'get', 'update', 'importBuiltins', 'open', 'saveFromTab', 'restore', 'formDraft', 'saveForm', 'checkMapping', 'rebind', 'thumbnail'],
+  templates: ['list', 'get', 'update', 'importBuiltins', 'open', 'saveFromTab', 'restore', 'formDraft', 'saveForm', 'checkMapping', 'rebind', 'diagnose', 'applyFix', 'undoFix', 'thumbnail'],
   assets: ['scan', 'list', 'recent', 'get', 'thumbnail', 'shareSupport', 'favorite', 'unfavorite', 'favorites', 'favoriteLayout'],
   resources: ['scan', 'detail', 'references', 'impact', 'plugins', 'modelRoots'],
   downloads: ['list'],

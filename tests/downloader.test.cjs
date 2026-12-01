@@ -10,6 +10,37 @@ const crypto = require('node:crypto');
 const {Database} = require('../desktop/repositories/database.cjs');
 const {DownloadManager} = require('../desktop/services/online/downloader.cjs');
 
+test('重启核对已发布的下载；相同大小的冲突文件和独立临时文件均保留', async t => {
+  const {m, db, d, resolveCalls} = setup(t, null, {concurrency: 0});
+  const bytes = Buffer.from('verified content'), digest = sha(bytes);
+  function interrupted(name) {
+    const task = m.add({source:'test', fileId:name, urlRef:{name}, destination:path.join(d,name)});
+    db.run("UPDATE downloads SET state='verifying', received_bytes=?, verification=? WHERE id=?",
+      bytes.length, JSON.stringify({sha256:digest,bytes:bytes.length}), task.id);
+    fs.writeFileSync(task.tempPath, bytes);
+    return task;
+  }
+  const published = interrupted('complete'), collision = interrupted('collision'), cancelled = interrupted('cancelled');
+  fs.linkSync(published.tempPath, published.destination);
+  const foreign = Buffer.alloc(bytes.length, 7);
+  fs.writeFileSync(collision.destination, foreign);
+  fs.writeFileSync(cancelled.destination, bytes);
+  m.recoverOnStartup();
+  m.cancel(cancelled.id);
+  const success = await until(m, published.id, ['completed']);
+  assert.equal(success.verification.sha256, digest);
+  assert.equal(success.verification.matchedExpected, false);
+  assert.equal(fs.existsSync(published.tempPath), false);
+  assert.deepEqual(fs.readFileSync(published.destination), bytes);
+  assert.equal((await until(m, collision.id, ['failed'])).error.code, 'CONFLICT');
+  assert.deepEqual(fs.readFileSync(collision.destination), foreign);
+  assert.deepEqual(fs.readFileSync(collision.tempPath), bytes);
+  await until(m, cancelled.id, ['cancelled']);
+  assert.deepEqual(fs.readFileSync(cancelled.destination), bytes);
+  assert.deepEqual(fs.readFileSync(cancelled.tempPath), bytes);
+  assert.deepEqual(resolveCalls, []);
+});
+
 function server(t, state) {
   const srv = http.createServer((req, res) => {
     state.requests.push({range: req.headers.range, ifRange: req.headers['if-range'], auth: req.headers.authorization});

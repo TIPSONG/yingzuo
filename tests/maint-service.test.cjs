@@ -149,6 +149,58 @@ test('R03：未跟踪文件与目标版本同名时阻止更新，文件不被�
   assert.equal(fs.readFileSync(path.join(repo, 'new.py'), 'utf8'), 'mine\n');
 });
 
+test('更新禁用插件保留暂存区、工作区和末尾空格，启用后可移除', async () => {
+  const {svc, base, root} = setup();
+  const source = path.join(base, '源'), nodes = path.join(root, 'custom_nodes'), name = '示例 插件';
+  fs.mkdirSync(source);
+  git(source, 'init', '-q'); git(source, 'config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(source, 'note.py'), 'base\n');
+  fs.writeFileSync(path.join(source, 'legacy.txt'), Buffer.from([0xb2, 0xe2, 0xca, 0xd4, 10]));
+  git(source, 'add', '.'); git(source, 'commit', '-qm', 'v1'); git(source, 'tag', 'v1');
+  fs.writeFileSync(path.join(source, 'upstream.py'), 'new\n');
+  git(source, 'add', '.'); git(source, 'commit', '-qm', 'v2'); git(source, 'tag', 'v2');
+  const repo = path.join(nodes, name + '.disabled');
+  git(base, 'clone', '-q', '--config', 'core.autocrlf=false', source, repo); git(repo, 'checkout', '-q', 'v1');
+  fs.writeFileSync(path.join(repo, 'note.py'), 'index  \n'); git(repo, 'add', 'note.py');
+  fs.writeFileSync(path.join(repo, 'note.py'), 'worktree  \n');
+  const legacyText = Buffer.from([0xd0, 0xde, 0xb8, 0xc4, 10]);
+  fs.writeFileSync(path.join(repo, 'legacy.txt'), legacyText);
+  const result = await svc.methods['maintenance.updatePlugin'](name, {revision: 'v2', updateDeps: false});
+  assert.equal(result.status, 'done', JSON.stringify(result.error));
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), git(source, 'rev-parse', 'v2'));
+  assert.equal(execFileSync('git', ['-C', repo, 'show', ':note.py'], {encoding: 'utf8'}), 'index  \n');
+  assert.equal(fs.readFileSync(path.join(repo, 'note.py'), 'utf8'), 'worktree  \n');
+  assert.deepEqual(fs.readFileSync(path.join(repo, 'legacy.txt')), legacyText);
+  const enabled = await svc.methods['resources.enablePlugin'](name);
+  assert.equal(enabled.status, 'done', JSON.stringify(enabled.error));
+  fs.renameSync(path.join(nodes, name), repo);
+  const removed = await svc.methods['resources.removePlugin'](name, {confirm:true});
+  assert.equal(removed.status, 'done', JSON.stringify(removed.error));
+  assert.equal(fs.existsSync(repo), false);
+});
+
+test('插件备份不包含外部 Git 工作树的索引时在切换前停止', async () => {
+  const {svc, base} = setup();
+  const repo = path.join(base, 'src'), checkout = path.join(base, 'linked');
+  fs.mkdirSync(repo); git(repo, 'init', '-q'); git(repo, 'commit', '--allow-empty', '-qm', 'v1');
+  git(repo, 'worktree', 'add', '--detach', checkout, 'HEAD');
+  const original = git(checkout, 'rev-parse', 'HEAD');
+  git(repo, 'commit', '--allow-empty', '-qm', 'v2');
+  const result = await svc.runTransaction(ops.updatePlan({repoDir:checkout, revision:git(repo, 'rev-parse','HEAD'), fetch:false}));
+  assert.equal(result.status, 'blocked'); assert.equal(result.error.code, 'UNSUPPORTED');
+  assert.equal(git(checkout, 'rev-parse', 'HEAD'), original);
+});
+
+test('更新 ComfyUI 备份内置 venv 只遍历一次，外置环境单独备份', () => {
+  const {root, base} = setup();
+  fs.mkdirSync(path.join(root, '.git'));
+  for (const envDir of [path.join(root, '.venv'), path.join(base, 'other-venv')]) {
+    fs.mkdirSync(envDir);
+    const plan = ops.updatePlan({repoDir:root, revision:'v1', python:path.join(envDir,'Scripts','python.exe')});
+    assert.deepEqual(plan.roots, envDir === path.join(root, '.venv') ? [root] : [root, fs.realpathSync(envDir)]);
+  }
+});
+
 test('R08 只能移动到同用途已登记目录；跨目录移动后原文件不在', async () => {
   const {svc, ext, root, locks, paused} = setup();
   const s = await svc.methods['resources.scan']();

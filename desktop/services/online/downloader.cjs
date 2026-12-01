@@ -9,7 +9,8 @@ const {pipeline} = require('node:stream/promises');
 const {Readable, Transform} = require('node:stream');
 const {AppError, CODES} = require('../../core/errors.cjs');
 const {CancelToken} = require('../../core/locks.cjs');
-const {publishNewFile} = require('../../core/publish-new-file.cjs');
+const {publishNewFile, fileIdentity, sameIdentity} = require('../../core/publish-new-file.cjs');
+const {sha256File} = require('../../core/fs-atomic.cjs');
 
 const row = r => r && {id: r.id, source: r.source, fileId: r.file_id, urlRef: JSON.parse(r.url_ref), destination: r.destination, tempPath: r.temp_path, etag: r.etag, lastModified: r.last_modified, expectedHash: r.expected_hash, hashKind: r.hash_kind, totalBytes: r.total_bytes, receivedBytes: r.received_bytes, state: r.state, error: r.error ? JSON.parse(r.error) : null, verification: r.verification ? JSON.parse(r.verification) : null, createdAt: r.created_at, updatedAt: r.updated_at};
 const ACTIVE = ['queued', 'downloading', 'verifying'];
@@ -78,7 +79,12 @@ class DownloadManager {
   resume(id) { const d = this.get(id); if (!['paused', 'failed'].includes(d?.state)) throw new AppError(CODES.INVALID_STATE, '只有暂停或失败的下载可以继续。'); this._claim(d.destination, id); this._update(id, {state: 'queued', error: null}); this.pump(); return this.get(id); }
   cancel(id) {
     const d = this.get(id); if (!d) throw new AppError(CODES.NOT_FOUND, '下载不存在。');
-    if (this.running.has(id)) { this.tokens.get(id)?.cancel('cancel'); return d; }
+    if (this.running.has(id)) {
+      const token = this.tokens.get(id);
+      if (token) { token.cancel('cancel'); return d; }
+      // Startup is reading an already published file. Stop reconciliation without deleting files.
+      return this._update(id, {state: 'cancelled'});
+    }
     if (['completed', 'cancelled'].includes(d.state)) return d;
     try { fs.rmSync(d.tempPath, {force: true}); } catch { /* 忽略 */ }
     return this._update(id, {state: 'cancelled'});
@@ -86,10 +92,34 @@ class DownloadManager {
   /** O06：启动时把中断的下载置为暂停，核对 .part 实际大小。 */
   recoverOnStartup() {
     for (const d of this.db.all(`SELECT * FROM downloads WHERE state IN ('downloading','verifying','queued')`).map(row)) {
+      if (this.running.has(d.id)) continue;
+      if (d.state === 'verifying' && (d.verification?.sha256 || d.expectedHash) && fs.existsSync(d.destination)) {
+        this.running.add(d.id);
+        this._recoverPublished(d).catch(error => {
+          if (this.get(d.id)?.state === 'verifying') this._update(d.id, {state: 'failed', error: {code: error.code ?? CODES.CONFLICT, message: error.message}});
+        }).finally(() => { this.running.delete(d.id); this.pump(); });
+        continue;
+      }
       const size = fs.existsSync(d.tempPath) ? fs.statSync(d.tempPath).size : 0;
       this.db.run('UPDATE downloads SET state = ?, received_bytes = ?, updated_at = ? WHERE id = ?', 'paused', size, this.now(), d.id);
     }
     return this.db.all(`SELECT * FROM downloads WHERE state = 'paused'`).map(row);
+  }
+  async _recoverPublished(d) {
+    // Publication and the SQLite commit are separate. Recheck the actual file without replacing it.
+    const expected = d.verification?.sha256 ?? d.expectedHash;
+    const before = fs.lstatSync(d.destination), identity = fileIdentity(d.destination);
+    if (!identity || before.size !== d.receivedBytes || await sha256File(d.destination) !== expected ||
+        !sameIdentity(identity, fileIdentity(d.destination)) || fs.lstatSync(d.destination).mtimeMs !== before.mtimeMs) {
+      throw new AppError(CODES.CONFLICT, '目标文件与下载校验记录不一致，已保留目标和临时文件。');
+    }
+    if (this.get(d.id)?.state !== 'verifying') return;
+    // The hard-link publication can leave one extra name after a crash. Other files are retained.
+    if (sameIdentity(identity, fileIdentity(d.tempPath))) {
+      try { fs.unlinkSync(d.tempPath); } catch { /* 报告仍保留的临时文件 */ }
+    }
+    this._update(d.id, {state: 'completed', error: null, verification: {sha256: expected,
+      matchedExpected: !!d.expectedHash, bytes: before.size, tempRetained: fs.existsSync(d.tempPath)}});
   }
   async _run(id) {
     const token = new CancelToken(); this.tokens.set(id, token);
@@ -112,7 +142,7 @@ class DownloadManager {
   async _attempt(id, token) {
     if (token.cancelled) throw new Error(token.reason);
     let d = this.get(id);
-    d = this._update(id, {state: 'downloading', error: null});
+    d = this._update(id, {state: 'downloading', verification: null, error: null});
     const {url, headers = {}} = await this.resolve(d.urlRef); // O06：每次重新解析（签名 URL 可能过期）
     let have = fs.existsSync(d.tempPath) ? fs.statSync(d.tempPath).size : 0;
     const req = {'accept-encoding': 'identity', ...headers};
@@ -161,11 +191,11 @@ class DownloadManager {
       }});
       fs.mkdirSync(path.dirname(d.tempPath), {recursive: true});
       await pipeline(Readable.fromWeb(res.body), meter, fs.createWriteStream(d.tempPath, {flags: append ? 'a' : 'w'}), {signal: controller.signal});
-      this._update(id, {state: 'verifying', receivedBytes: received});
       if (total != null && received !== total) throw new AppError(CODES.CONFLICT, `下载大小不符：收到 ${received}，应为 ${total}。`);
       const digest = hash.digest('hex');
       if (d.expectedHash && digest !== d.expectedHash) { fs.rmSync(d.tempPath, {force: true}); throw Object.assign(new AppError(CODES.CORRUPT_DATA, 'sha256 校验失败，文件已删除。'), {retryable: false}); }
       if (fs.existsSync(d.destination)) throw Object.assign(new AppError(CODES.CONFLICT, '目标位置在下载期间出现了同名文件，未覆盖。临时文件已保留。'), {retryable: false});
+      this._update(id, {state: 'verifying', receivedBytes: received, verification: {sha256: digest, matchedExpected: !!d.expectedHash, bytes: received}});
       token.throwIfCancelled();
       let published;
       try { published = await publishNewFile(d.tempPath, d.destination); }

@@ -124,6 +124,25 @@ test('filtered empty state clears the search, and keyboard viewer returns focus 
   await shots.assertNoErrors(page);
 });
 
+test('viewer keyboard controls remain available after dragging the preview', {skip}, async t => {
+  const {page, shots} = await gallery(t);
+  await page.click('.asset-card');
+  await shots.waitReady(page, 'assets-viewer');
+  const stage = await page.$('.viewer .stage');
+  const box = await stage.boundingBox();
+  await page.mouse.move(box.x + 30, box.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 70, box.y + 50);
+  await page.mouse.up();
+  const transform = () => page.$eval('.viewer img', img => img.style.transform);
+  assert.match(await transform(), /translate\(40px, 20px\)/);
+  await page.keyboard.press('0');
+  assert.match(await transform(), /translate\(0px, 0px\)/);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$('.viewer'), null);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.asset), 'asset-1');
+});
+
 test('favorite pages navigate and removing the last item on the last page returns to the preceding page', {skip}, async t => {
   const {page} = await gallery(t);
   await page.evaluate(() => { window.largeBoard = true; });

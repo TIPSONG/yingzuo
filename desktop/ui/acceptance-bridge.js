@@ -100,7 +100,7 @@
   }
   window.yingzuoDesktop = Object.freeze(desktop);
 
-  const changesWorkspace = new Set(['templates.open', 'templates.saveFromTab', 'templates.saveForm', 'tasks.reopenClosed']);
+  const changesWorkspace = new Set(['templates.open', 'templates.saveFromTab', 'templates.saveForm', 'templates.applyFix', 'templates.undoFix', 'tasks.reopenClosed']);
   async function business(method, args) {
     if (method === 'tasks.pickReference') return pickReference();
     const result = await invoke('api', method, args);
@@ -140,6 +140,7 @@
   for (const group of ['services', 'mcp', 'settings', 'tasks', 'templates', 'assets', 'resources', 'downloads', 'maintenance', 'trash']) {
     grouped[group] = new Proxy(Object.create(null), {get: (_, name) => (...args) => business(group + '.' + name, args)});
   }
+  grouped.supports = async method => (await capabilities).api?.includes(method) === true;
   window.yingzuo = Object.freeze(grouped);
 
   document.title = '映作 · 浏览器验收';

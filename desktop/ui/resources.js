@@ -117,7 +117,12 @@ yz.events.subscribe(ev => { if (ev.type === 'maintenance.hold') { toast('维护�
 // R14：回收区（只显示本应用登记的条目；永久清理需确认，执行时再核对）
 async function trashView() {
   const r = await call(yz.trash.list());
-  q('#rs-maint').innerHTML = `<p class="muted">回收区共 ${size(r.bytes)}。永久清理不可撤销。</p><div class="actions"><button data-t="purge30">清理 30 天前的条目…</button></div>` + (r.items.map(e => `<div class="row"><span>${esc(e.kind)} · ${esc(e.origin)} <small class="muted">${size(e.bytes)}${e.exists ? '' : ' · 文件已不存在'}</small></span><button data-t="restore" data-id="${esc(e.id)}">恢复到原位置</button><button data-t="purge" data-id="${esc(e.id)}">永久删除…</button></div>`).join('') || '<p class="muted">回收区为空。</p>');
+  const canRestore = typeof yz.supports !== 'function' || await yz.supports('trash.restore');
+  const canPurge = typeof yz.supports !== 'function' || await yz.supports('trash.purge');
+  const help = canPurge ? '永久清理不可撤销。' : '请在桌面版恢复或清理条目。';
+  q('#rs-maint').innerHTML = `<p class="muted">回收区共 ${size(r.bytes)}。${help}</p>`
+    + (canPurge ? '<div class="actions"><button data-t="purge30">清理 30 天前的条目…</button></div>' : '')
+    + (r.items.map(e => `<div class="row"><span>${esc(e.kind)} · ${esc(e.origin)} <small class="muted">${size(e.bytes)}${e.exists ? '' : ' · 文件已不存在'}</small></span>${canRestore ? `<button data-t="restore" data-id="${esc(e.id)}">恢复到原位置</button>` : ''}${canPurge ? `<button data-t="purge" data-id="${esc(e.id)}">永久删除…</button>` : ''}</div>`).join('') || '<p class="muted">回收区为空。</p>');
 }
 q('#rs-trash').addEventListener('click', () => trashView().catch(swallow));
 q('#rs-maint').addEventListener('click', async e => {

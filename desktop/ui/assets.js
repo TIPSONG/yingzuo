@@ -149,7 +149,9 @@ async function openViewer(id, trigger) {
     <p class="muted">滚轮缩放 · 拖动平移 · 0 适应 · 1 预览图 100% · Esc 关闭</p>`;
   await modal(`<div class="viewer"><div class="stage">${url ? `<img alt="" src="${url}" draggable="false">` : '<span class="muted">无法预览</span>'}</div><div class="meta">${meta}</div></div>`, (back, done) => {
     const img = back.querySelector('.stage img'), stage = back.querySelector('.stage');
-    back.querySelector('[role="dialog"]').setAttribute('aria-label', a.name);
+    const dialog = back.querySelector('[role="dialog"]');
+    dialog.setAttribute('aria-label', a.name);
+    dialog.tabIndex = -1; // Keep keyboard input inside the viewer when a click or drag lands on the image.
     back.querySelector('[data-v="close"]').focus();
     let z = 1, x = 0, y = 0, drag = null;
     const apply = () => { if (img) img.style.transform = `translate(${x}px,${y}px) scale(${z})`; };
@@ -164,9 +166,9 @@ async function openViewer(id, trigger) {
     back.addEventListener('keydown', e => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.key === 'Tab') {
-        const buttons = [...back.querySelectorAll('button:enabled')];
+        const buttons = [...back.querySelectorAll('button:enabled')].filter(button => button.getClientRects().length);
         const first = buttons[0], last = buttons.at(-1);
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) { e.preventDefault(); last.focus(); }
         if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       } else if (e.key === '0') fit();
       else if (e.key === '1') { z = 1; x = y = 0; apply(); }

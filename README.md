@@ -5,7 +5,7 @@
 面向 Windows 的本地 AI 绘图桌面应用，将服务启停、多工作流标签、节点编辑、参数表单、任务队列和作品管理放在一个窗口中。绘图由本机 ComfyUI 执行，提示词润色可连接 LM Studio。
 
 > **当前版本：0.1.0-alpha.1，开发分支 `feat/grovebot-impl`。**
-> 程序实现、自动回归和 Windows 打包已完成；真实 ComfyUI／LM Studio／GPU 操作仍待人工验收。 [PR #11](https://github.com/TIPSONG/yingzuo/pull/11) 保持草稿、未合并。有限支持项见[开发进度](./docs/development/Grovebot开发进度.md)，人工验收见[待验收清单](./docs/development/待Codex验收.md)。
+> Windows Alpha 已用 RTX 5080 Laptop 验证 Qwen Q6_K 文生图和双参考图编辑，并通过后台浏览器验证队列、图库和模板流程。本轮跳过提示词润色模型。[真机验收记录](./docs/development/2026-12-01-WebUI真机验收.md) · [待验收清单](./docs/development/待Codex验收.md) · [草稿 PR #11](https://github.com/TIPSONG/yingzuo/pull/11)
 
 ## 下载与运行
 
@@ -127,6 +127,8 @@ npm run desktop
 ComfyUI 未启动时，可以在浏览器内新建草稿，导入、保存和导出 UI 格式的 JSON。连接后可以操作节点画布和参数表单、转换 API JSON、上传参考图、运行任务并检查图库。验收使用相同的工作台、任务调度器和图库代码。画布输入只发给隐藏的验收窗口，桌面应用可以继续操作自己的标签。托盘、安装卸载、系统文件对话框和服务维护仍需在桌面验收。
 
 服务仅监听 `127.0.0.1` 的随机端口。开发版的草稿、数据库、浏览器配置和配对文件位于 `.local/webui/`，安装版默认位于 `%APPDATA%\Yingzuo-WebUI\`。可用 `YINGZUO_WEBUI_HOME` 另选验收目录。默认连接本机 8188 的 ComfyUI；如需与日常绘图分开，先启动另一套 ComfyUI，再设置 `YINGZUO_WEBUI_COMFY_URL` 指向它。选用同一个后端时，显存、出图目录及 ComfyUI 自己保存的数据仍由双方共用。
+
+复用已有 ComfyUI 安装做隔离验收时，指定独立的端口及 `--user-directory`、`--input-directory`、`--output-directory`、`--temp-directory`。对支持 `--database-url` 的版本，显式传入测试库地址，如 `--database-url sqlite:///:memory:`。仅指定用户目录可能触发 ComfyUI 对日常数据库的旧版迁移。
 
 `npm run check:webui` 会用临时数据目录启动真实 Electron 和无头 Chrome，检查配对、界面导航和草稿恢复。设置专用的 `YINGZUO_WEBUI_COMFY_URL` 后，可运行 `npm run check:webui -- --generate` 验证画布和一项 64 × 64 的出图任务；将 `YINGZUO_WEBUI_TEST_OUTPUT` 指向该 ComfyUI 的输出目录可同时检查作品关联。
 

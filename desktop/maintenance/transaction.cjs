@@ -3,10 +3,16 @@
 // 计划 → 磁盘空间 → 获取环境锁 → 锁内检查阻断 → 暂停提交并等待空闲（含 starting） → 服务 ownership/外部任务 → 停止本应用拥有的服务 → 备份 → staging → 应用（写前登记） → 健康检查 → 完成；
 // 任一步失败 → 恢复 → 恢复检查。外部（非本应用拥有）服务仍在运行且与计划冲突时直接阻止。
 const fs = require('node:fs');
+const path = require('node:path');
 const crypto = require('node:crypto');
 const {AppError, CODES} = require('../core/errors.cjs');
 
 const PHASES = ['plan', 'disk', 'lock', 'pause', 'services', 'stop', 'backup', 'staging', 'apply', 'check', 'done'];
+
+function within(root, candidate) {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
 
 function freeBytes(dir) {
   try { const s = fs.statfsSync(dir); return Number(s.bavail) * Number(s.bsize); } catch { return null; }
@@ -57,7 +63,7 @@ class MaintenanceTransaction {
       this.emit('pause', 'done');
 
       const services = await d.services();
-      const conflicts = services.filter(s => s.running && !s.owned && (!s.roots || s.roots.some(r => plan.roots.some(p => p.startsWith(r) || r.startsWith(p)))));
+      const conflicts = services.filter(s => s.running && !s.owned && (!s.roots || s.roots.some(r => plan.roots.some(p => within(r, p) || within(p, r)))));
       if (conflicts.length) throw new AppError(CODES.NOT_OWNED, `外部服务或其他来源任务仍在运行（或无法确认），阻止维护：${conflicts.map(s => s.id).join('、')}`, {details: {conflicts: conflicts.map(s => s.id)}});
       this.emit('services', 'done');
 
@@ -108,4 +114,4 @@ class MaintenanceTransaction {
   }
 }
 
-module.exports = {MaintenanceTransaction, PHASES, freeBytes};
+module.exports = {MaintenanceTransaction, PHASES, freeBytes, within};

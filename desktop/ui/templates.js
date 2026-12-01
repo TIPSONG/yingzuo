@@ -117,7 +117,7 @@ q('#tpl-form').addEventListener('click', async () => {
         const savedFields = [...fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
         try {
           if (x.dataset.x === 'copy') await call(yz.templates.saveFromTab(tab.id, {asNew: true, name: `${tab.title}（表单副本）`, formSchema: savedFields}), '已另存为新模板，原模板保持不变。');
-          else await call(yz.templates.saveForm(tplId, tab.id, savedFields, undefined, {baseVersionId: d.baseVersionId}), '表单已保存为模板新版本。');
+          else await call(yz.templates.saveForm(tplId, tab.id, savedFields, '更新表单', {baseVersionId: d.baseVersionId}), '表单已保存为模板新版本。');
           done(true);
         } catch (err) {
           conflict = conflict || err.code === 'CONFLICT';

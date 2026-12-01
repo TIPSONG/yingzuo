@@ -177,7 +177,7 @@ class QueueService {
           const again = parseHistoryEntry((await client.history(task.comfyPromptId))?.[task.comfyPromptId]);
           if (again?.state) { this.finish(task, again); continue; }
           const q2 = parseQueue(await client.queue());
-          if (![...q2.running, ...q2.pending].some(i => i.promptId === task.comfyPromptId)) { this.tasks.transition(taskId, 'unknown', {reason: '后端队列与历史都找不到该任务（可能被清空或服务重启）'}); continue; }
+          if (![...q2.running, ...q2.pending].some(i => i.promptId === task.comfyPromptId) && ['submitted', 'running'].includes(this.tasks.get(taskId).state)) { this.tasks.transition(taskId, 'unknown', {reason: '后端队列与历史都找不到该任务（可能被清空或服务重启）'}); continue; }
         }
       } catch (e) {
         this.events?.emit('tasks.progress', taskId, {progress: {connection: 'lost', error: e.message}});
@@ -276,23 +276,25 @@ class QueueService {
   async cancel(taskId, opts = {}) {
     const task = this.tasks.get(taskId);
     if (!task) throw new AppError(CODES.NOT_FOUND, '任务不存在。');
+    if (['succeeded', 'failed', 'cancelled'].includes(task.state)) return task;
     if (['draft', 'queued', 'paused'].includes(task.state)) return this.tasks.transition(taskId, 'cancelled', {reason: '未提交前取消'});
     if (task.state === 'preparing') { this.tokens.get(taskId)?.cancel('用户取消'); return this.tasks.get(taskId); }
     if (task.state === 'unknown') return this.tasks.transition(taskId, 'cancelled', {reason: '用户确认放弃状态未知的任务（未向后端发送取消）'});
     if (!task.comfyPromptId) throw new AppError(CODES.INVALID_STATE, '任务正在提交，尚无后端编号；请等待核对完成后再取消。');
     const client = this.client();
-    if (await client.jobCancelSupported?.()) {
-      // D10：服务端支持按任务取消——原子操作，不会误中断后来开始的其他任务
-      const r = await client.cancelJob(task.comfyPromptId);
-      if (r.cancelled) { this.events?.emit('tasks.progress', taskId, {progress: {cancelRequested: true, mode: 'job'}}); return this.tasks.get(taskId); }
-      return this.tasks.get(taskId);
-    }
+    const targeted = await client.cancelJob?.(task.comfyPromptId);
+    if (targeted && !targeted.cancelled) return this.tasks.get(taskId);
     const q = parseQueue(await client.queue());
-    if (q.pending.some(i => i.promptId === task.comfyPromptId)) {
-      await client.deleteQueued([task.comfyPromptId]);
-      const after = parseQueue(await client.queue());
-      if ([...after.pending, ...after.running].some(i => i.promptId === task.comfyPromptId)) throw new AppError(CODES.CONFLICT, '后端没有移除该排队任务，请稍后重试。');
-      // 删除与执行可能竞态：队列消失不等于取消，已有 history 终态必须优先保留。
+    if (targeted || q.pending.some(i => i.promptId === task.comfyPromptId)) {
+      if (targeted) {
+        this.events?.emit('tasks.progress', taskId, {progress: {cancelRequested: true, mode: 'job'}});
+        if ([...q.pending, ...q.running].some(i => i.promptId === task.comfyPromptId)) return this.tasks.get(taskId);
+      } else {
+        await client.deleteQueued([task.comfyPromptId]);
+        const after = parseQueue(await client.queue());
+        if ([...after.pending, ...after.running].some(i => i.promptId === task.comfyPromptId)) throw new AppError(CODES.CONFLICT, '后端没有移除该排队任务，请稍后重试。');
+      }
+      // Dequeued jobs have no Comfy history; if execution won the race, preserve its terminal result.
       const entry = parseHistoryEntry((await client.history(task.comfyPromptId))?.[task.comfyPromptId]);
       const latest = this.tasks.get(taskId);
       if (['succeeded', 'failed', 'cancelled'].includes(latest.state)) return latest;

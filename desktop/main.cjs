@@ -272,7 +272,8 @@ else {
     api.start();
     // R21：CI 业务初始化检查（仅在设置 YZ_INIT_CHECK 时；须同时用 YINGZUO_DATA_ROOT 指向隔离目录）
     if (typeof process !== "undefined" && process.env?.YZ_INIT_CHECK) {
-      const isolated = dataRoot.mode === 'override';
+      const expectedRoot = process.env.YZ_INIT_EXPECT_DATA_ROOT;
+      const isolated = expectedRoot ? path.isAbsolute(expectedRoot) && path.relative(expectedRoot, dataRoot.root) === '' : dataRoot.mode === 'override';
       const result = {ok: isolated && !!taskService && !!templateService && !!onlineService && Object.keys(api.methods).length > 50, dataRootMode: dataRoot.mode, taskService: !!taskService, templateService: !!templateService, onlineService: !!onlineService, methods: Object.keys(api.methods).length, workbench: window.webContents.getURL(), at: new Date().toISOString()};
       fs.writeFileSync(process.env.YZ_INIT_CHECK, JSON.stringify(result, null, 2));
       explicitQuit = true; app.exit(result.ok ? 0 : 1);

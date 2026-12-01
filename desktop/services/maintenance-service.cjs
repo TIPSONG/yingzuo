@@ -21,7 +21,7 @@ const {buildFolderMap, scanModels} = require('../resources/model-scan.cjs');
 const {describeResource, ResourceNotes} = require('../resources/resource-details.cjs');
 const {ReferenceIndex} = require('../resources/reference-index.cjs');
 const {planQuickUse, applyPlan} = require('../resources/quick-use.cjs');
-const {listPlugins, disablePlugin, enablePlugin, DISABLED_DIR} = require('../resources/plugin-inventory.cjs');
+const {listPlugins, disablePlugin, enablePlugin, installedPlugin, DISABLED_DIR} = require('../resources/plugin-inventory.cjs');
 const {detectManager} = require('./online/dependency-plan.cjs');
 
 function dirSize(dir) { let n = 0; try { for (const e of fs.readdirSync(dir, {withFileTypes: true})) { const p = path.join(dir, e.name); n += e.isDirectory() ? dirSize(p) : e.isFile() ? fs.statSync(p).size : 0; } } catch { /* 忽略 */ } return n; }
@@ -165,7 +165,11 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
       startService: async () => { await comfy.ensureRunning(configRepo.config); },
       queue: taskService ? {pauseSubmissions: r => taskService.hooks.pauseSubmissions(r), waitForIdle: o => taskService.hooks.waitForIdle(o)} : null,
       onHold: h => holdAfterFailure({...h, backupDir: txBackupDir, roots: plan.roots ?? []}),
-      backup: async p => { const r = await createBackup({...envBackupScope(), backupRoot: backupsDir(), manifest: await collectManifest({comfyRoot: configRepo.config.comfy.root, python: configRepo.config.comfy.python}).catch(() => null), sources: p.roots.filter(fs.existsSync).map((r, i) => ({id: `r${i}-${path.basename(r)}`, path: r})), id: `bk-${id}`, hashImpl: hashFile, copyImpl: (src, dst) => pool.run('copyFile', {src, dest: dst, excl: false})}); txBackupDir = r.dir; return {dir: r.dir}; },
+      backup: async p => {
+        const sources = p.roots.filter(fs.existsSync).map((root, i) => ({id: `r${i}`, path: root}));
+        const r = await createBackup({...envBackupScope(), backupRoot: backupsDir(), manifest: await collectManifest({comfyRoot: configRepo.config.comfy.root, python: configRepo.config.comfy.python}).catch(() => null), sources, id: `bk-${id}`, hashImpl: hashFile, copyImpl: (src, dst) => pool.run('copyFile', {src, dest: dst, excl: false})});
+        txBackupDir = r.dir; return {dir: r.dir};
+      },
       restore: async dir => { const j = await restore.prepare(dir); return restore.run(j.id); },
       onEvent: e => { journal.push(e); record(id, {backupRef: e.phase === 'backup' && e.dir ? e.dir : undefined, phase: ['plan', 'disk', 'services', 'lock', 'pause', 'stop'].includes(e.phase) ? 'plan' : e.phase === 'backup' ? 'backup' : e.phase === 'staging' ? 'staging' : e.phase === 'apply' ? 'apply' : e.phase === 'check' ? 'healthcheck' : e.phase === 'done' ? 'done' : e.phase === 'restore' ? 'restore' : e.phase === 'failed' && txBackupDir && journal.some(x => x.phase === 'apply') ? 'restore' : e.phase === 'restore-check' ? (e.state === 'done' ? 'restored' : 'failed') : 'failed', journal}); events.emit('maintenance.progress', id, e); },
     });
@@ -339,7 +343,7 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
     'trash.purge': async (opts = {}) => { const plan = trash.planPurge({olderThanMs: opts.olderThanDays != null ? opts.olderThanDays * 86400000 : null, ids: opts.ids ?? null, isProtected: trashProtected}); return trash.purge(plan, {confirm: opts.confirm === true, isProtected: trashProtected}); },
     // ----- U06：执行更新 -----
     'maintenance.updateComfy': async ({revision, updateDeps = true} = {}) => { if (!revision) throw new AppError(CODES.INVALID_ARGUMENT, '请指定目标版本（提交或标签）。'); return runTransaction(ops.updatePlan({repoDir: comfyRoot(), revision, python: configRepo.config.comfy.python, patchesDir: path.join(layout.root, 'patches'), title: `更新 ComfyUI 到 ${revision}`, kind: 'comfy-update', updateDeps})); },
-    'maintenance.updatePlugin': async (name, {revision, updateDeps = true} = {}) => { if (!/^[\w.-]+$/.test(name ?? '')) throw new AppError(CODES.INVALID_ARGUMENT, '插件名无效。'); if (!revision) throw new AppError(CODES.INVALID_ARGUMENT, '请指定目标版本。'); return runTransaction(ops.updatePlan({repoDir: path.join(comfyRoot(), 'custom_nodes', name), revision, python: configRepo.config.comfy.python, patchesDir: path.join(layout.root, 'patches'), title: `更新插件 ${name} 到 ${revision}`, kind: 'plugin-update', updateDeps})); },
+    'maintenance.updatePlugin': async (name, {revision, updateDeps = true} = {}) => { if (!revision) throw new AppError(CODES.INVALID_ARGUMENT, '请指定目标版本。'); const repoDir = installedPlugin(path.join(comfyRoot(), 'custom_nodes'), name); return runTransaction(ops.updatePlan({repoDir, revision, python: configRepo.config.comfy.python, patchesDir: path.join(layout.root, 'patches'), title: `更新插件 ${name} 到 ${revision}`, kind: 'plugin-update', updateDeps})); },
     // ----- R01–R05 -----
     'resources.scan': async () => { lastScan = scanModels({folderMap: folderMap()}); return {count: lastScan.items.length, duplicates: lastScan.duplicates, folders: lastScan.folders, items: lastScan.items.map(i => ({id: i.id, folder: i.folder, name: i.name, size: i.size, format: i.format, symlink: i.symlink}))}; },
     'resources.detail': async id => { const it = findItem(id); const d = describeResource(it, notes.get(id)); const idx = buildIndex(); return {...d, references: idx.referencesTo(it)}; },
@@ -362,7 +366,7 @@ function createMaintenanceService({db, layout, configRepo, locks, events, logger
     'resources.disablePlugin': async (name, reason) => runTransaction({title: `禁用插件 ${name}`, kind: 'plugin-disable', target: name, roots: [path.join(comfyRoot(), 'custom_nodes')], requiredBytes: 0, apply: async c => { c.log.push(disablePlugin({comfyRoot: comfyRoot(), name, reason}).message); }}),
     'resources.enablePlugin': async name => runTransaction({title: `启用插件 ${name}`, kind: 'plugin-enable', target: name, roots: [path.join(comfyRoot(), 'custom_nodes')], requiredBytes: 0, apply: async c => { c.log.push(enablePlugin({comfyRoot: comfyRoot(), name}).message); }}),
     // ----- R06/R07 -----
-    'resources.installPlugin': async ({url, revision = null, installDeps = false}) => runTransaction(ops.installPlan({comfyRoot: comfyRoot(), url, revision, python: configRepo.config.comfy.python, installDeps, stagingRoot: path.join(layout.root, 'staging')})),
+    'resources.installPlugin': async ({url, revision = null, installDeps = false}) => runTransaction(ops.installPlan({comfyRoot: comfyRoot(), url, revision, python: configRepo.config.comfy.python, installDeps})),
     /** 移除前做引用检查：仍被草稿/模板/任务引用的节点类型会先返回影响清单，需 confirm=true 才执行。 */
     'resources.removePlugin': async (name, {confirm = false} = {}) => {
       const info = await objectInfo();

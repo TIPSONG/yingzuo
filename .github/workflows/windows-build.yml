@@ -4,7 +4,7 @@ name: Windows build
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['package.json', 'package-lock.json', 'desktop/**', 'shared/**', 'tools/build-win.cjs', 'tools/release-assets.cjs', 'tools/publish-release.cjs', 'tests/release-assets.test.cjs', 'tests/publish-release.test.cjs', '.github/workflows/windows-build.yml']
+    paths: ['package.json', 'package-lock.json', 'desktop/**', 'shared/**', 'tools/build-win.cjs', 'tools/check-installed-windows.ps1', 'tools/check-windows-shell.cjs', 'tools/windows-shell-dialog.ps1', 'tools/check-webui.cjs', 'tools/release-assets.cjs', 'tools/publish-release.cjs', 'tests/release-assets.test.cjs', 'tests/publish-release.test.cjs', '.github/workflows/windows-build.yml']
 
 permissions:
   contents: read
@@ -62,6 +62,13 @@ jobs:
         id: webui-browser
         with:
           chrome-version: stable
+      - name: Check released-to-candidate upgrade, uninstall and portable data
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tools/check-installed-windows.ps1
+      - name: Check native Windows file picker and tray lifecycle
+        timeout-minutes: 4
+        run: node tools/check-windows-shell.cjs
       - name: Check packaged browser workbench with an isolated profile
         shell: pwsh
         env:

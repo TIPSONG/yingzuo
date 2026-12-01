@@ -2,7 +2,7 @@
 #as-open-output, #as-open-fav, #open-logs, #export-diag, #import-alpha,
 #tpl-import, #pkg-import, #pkg-export, #settings-save,
 [data-open-loc], #settings-form [data-pick], [data-mcp-copy], [data-mcp-rotate], [data-cred-save], [data-cred-remove],
-[data-svc]:not([data-svc="connect"]), [data-thumbset], #tpl-list [data-export], [data-vexport],
+[data-svc]:not([data-svc="connect"]), [data-thumbset], #tpl-list [data-export], [data-vexport], .modal [data-x="export"],
 [data-v="reveal"], [data-v="open"], [data-v="share"], [data-v="export"], #up-open {
   display: none !important;
 }

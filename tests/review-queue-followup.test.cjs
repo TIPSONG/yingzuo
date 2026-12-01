@@ -74,6 +74,42 @@ test('pending cancellation preserves a completed history result when execution w
   assert.equal(result.outputs[0].filename, 'done.png');
 });
 
+test('acknowledged targeted removal of a pending job is cancelled even without a history entry', async t => {
+  const s = setup(t);
+  const task = s.tasks.create({workflowId: 'w', snapshot: snapshot('pending'), clientId: 'test'});
+  s.tasks.transition(task.id, 'preparing'); s.tasks.transition(task.id, 'submitting');
+  s.tasks.transition(task.id, 'submitted', {patch: {comfyPromptId: task.requestId}});
+  s.pending.push(task.requestId, 'other-client');
+  const cancelled = [];
+  s.client.cancelJob = async id => {
+    cancelled.push(id);
+    s.pending.splice(s.pending.indexOf(id), 1);
+    return {cancelled: true};
+  };
+  assert.equal((await s.queue.cancel(task.id)).state, 'cancelled');
+  assert.equal((await s.queue.cancel(task.id)).state, 'cancelled');
+  assert.deepEqual(cancelled, [task.requestId]);
+  assert.deepEqual(s.pending, ['other-client']);
+});
+
+test('the actual targeted cancel route determines support; ambiguous failures never authorize legacy interruption', async () => {
+  const responses = [
+    new Response('', {status: 404}), new Response('', {status: 405}), Response.json({cancelled: false}),
+    Response.json({cancelled: true}), new Response('{}'), new Response('', {status: 503}),
+  ];
+  const client = new ComfyHttpClient('http://127.0.0.1/', {fetchImpl: async (url, init) => {
+    assert.equal(url.pathname, '/api/jobs/target/cancel');
+    assert.equal(init.method, 'POST');
+    return responses.shift();
+  }});
+  assert.equal(await client.cancelJob('target'), null);
+  assert.equal(await client.cancelJob('target'), null);
+  assert.deepEqual(await client.cancelJob('target'), {cancelled: false});
+  assert.deepEqual(await client.cancelJob('target'), {cancelled: true});
+  await assert.rejects(client.cancelJob('target'), e => e.code === 'CORRUPT_DATA');
+  await assert.rejects(client.cancelJob('target'), e => e.code === 'HTTP' && e.details.status === 503);
+});
+
 test('later local submissions wait for rediscovered jobs, including jobs known only by their request marker', async t => {
   const s = setup(t);
   const createUnknown = () => s.tasks.create({workflowId: 'w', snapshot: snapshot('earlier'), clientId: 'test', state: 'unknown'});

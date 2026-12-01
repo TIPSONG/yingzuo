@@ -173,7 +173,7 @@ test('history / queue / node_errors 解析', () => {
 });
 test('D10：后端支持按任务取消时用 /api/jobs/{id}/cancel，不发全局中断', async t => {
   const {q, tasks, fake} = setup(t); fake.autoFinish = null;
-  const jobs = []; fake.jobCancelSupported = async () => true;
+  const jobs = [];
   fake.cancelJob = async id => { jobs.push(id); const r = fake.queueRunning.find(x => x.id === id); if (r) { fake.queueRunning = []; fake.historyMap[id] = done(r.extra, 'interrupted'); } return {cancelled: !!r}; };
   const a = q.enqueue({workflowId: 'w', snapshot: snap()});
   for (let i = 0; i < 50 && !['submitted','running'].includes(tasks.get(a.id).state); i++) await new Promise(r => setImmediate(r));

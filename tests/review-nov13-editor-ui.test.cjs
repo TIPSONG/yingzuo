@@ -9,6 +9,7 @@ const {Database} = require('../desktop/repositories/database.cjs');
 const {ensureLayout} = require('../desktop/repositories/data-root.cjs');
 const {createTemplateService} = require('../desktop/services/template-service.cjs');
 const {createDiagnosticsService} = require('../desktop/services/diagnostics-service.cjs');
+const {validateCommand} = require('../shared/schema.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../desktop/ui/templates.js'), 'utf8');
 const tick = () => new Promise(r => setImmediate(r));
 const ipc = fn => async (...args) => { try { return {ok: true, data: await fn(...args)}; } catch (e) { return {ok: false, error: {code: e.code, message: e.message}}; } };
@@ -51,7 +52,13 @@ function templateFixture(t) {
   const svc = createTemplateService({db, layout, editor, taskService: {compile: async () => ({templateId: tplId, templateVersionId: v1, apiPrompt: prompt, bindings: {}})}, dialog: {}, getWindow: () => null});
   const field = {scopePath: [], nodeId: '7', nodeType: 'KSampler', fieldName: 'steps', widgetType: 'int', constraints: {}, label: 'Original label', group: 'Sampling', order: 0};
   tplId = svc.repo.create({name: 'Template', graph, formSchema: [field]}).id; v1 = svc.repo.current(tplId).versionId;
-  const calls = [], templates = Object.fromEntries(['formDraft', 'saveForm', 'saveFromTab'].map(name => [name, ipc((...args) => { calls.push({name, args}); return svc.methods[`templates.${name}`](...args); })]));
+  const calls = [], templates = Object.fromEntries(['formDraft', 'saveForm', 'saveFromTab'].map(name => [name, ipc((...args) => {
+    const command = {method: `templates.${name}`, requestId: 'form-test', args};
+    validateCommand(command);
+    const wire = validateCommand(JSON.parse(JSON.stringify(command)));
+    calls.push({name, args});
+    return svc.methods[wire.method](...wire.args);
+  })]));
   const current = {activeId: 'tab1', tabs: [{id: 'tab1', title: 'Test', templateId: tplId}]};
   return {svc, templates, current, calls, tplId, v1, field, graph};
 }

@@ -90,7 +90,7 @@ test('HTTP origin, host and per-method checks run before any workbench handler',
   const status = await fetch(web.origin + '/api/capabilities', {headers});
   const capabilities = await status.json();
   for (const method of ['importText', 'exportJson', 'canvasPreview', 'canvasInput']) assert.ok(capabilities.editor.includes(method));
-  for (const method of ['templates.list', 'assets.list', 'tasks.preview', 'tasks.run', 'tasks.cancel', 'settings.get']) assert.ok(capabilities.api.includes(method));
+  for (const method of ['templates.list', 'templates.diagnose', 'templates.applyFix', 'templates.undoFix', 'assets.list', 'tasks.preview', 'tasks.run', 'tasks.cancel', 'settings.get']) assert.ok(capabilities.api.includes(method));
   for (const method of ['maintenance.openLocation', 'mcp.rotateToken', 'tasks.pickReference']) assert.ok(!capabilities.api.includes(method));
   assert.deepEqual(await (await post('/api/call', dashboard, headers)).json(), {ok: true, data: {tasks: []}});
   assert.equal((await post('/api/editor', {method: 'renameTab', args: ['a', '新草稿']}, headers)).status, 200);

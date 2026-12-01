@@ -9,7 +9,7 @@ const {collectCatalog, createDiagnosticsService} = require('../desktop/services/
 
 const okClient = {
   objectInfo: async () => ({UnetLoaderGGUF: {python_module: 'custom_nodes.ComfyUI-GGUF'}, KSampler: {python_module: 'nodes'}, LMStudioPromptEnhancer: {python_module: 'custom_nodes.comfyui-lmstudio-prompt-enhancer.nodes'}}),
-  models: async f => f ? {diffusion_models: ['qwen-image-2.1-Q6_K.gguf', 'qwen-image-2.1-Q4_K_M.gguf'], vae: ['qwen_vae.safetensors']}[f] ?? [] : ['diffusion_models', 'vae', 'configs'],
+  models: async f => f ? {diffusion_models: ['qwen-image-2.1-Q4_K_M.gguf'], unet_gguf: ['qwen-image-2.1-Q6_K.gguf','qwen-image-2.1-Q4_K_M.gguf'], clip_gguf: ['encoder-Q8_0.gguf'], vae: ['qwen_vae.safetensors']}[f] ?? [] : ['diffusion_models', 'unet_gguf', 'clip_gguf', 'vae', 'configs'],
 };
 const lmFetch = async () => new Response(JSON.stringify({data: [{id: 'gemma4-12b'}, {id: 'text-embedding-x'}]}), {status: 200});
 const offline = {objectInfo: async () => { throw new Error('ECONNREFUSED'); }, models: async () => { throw new Error('ECONNREFUSED'); }};
@@ -24,7 +24,8 @@ test('T05：合并 object_info / 模型目录 / LM Studio，记录采集时间�
   assert.ok(c.sources.objectInfo.collectedAt);
   const off = await collectCatalog({client: offline, fetchImpl: downFetch, lmUrl: 'http://127.0.0.1:1234/v1', cacheFile});
   assert.equal(off.runtimeChecked, false); assert.equal(off.sources.objectInfo.cached, true); assert.equal(off.sources.objectInfo.collectedAt, c.sources.objectInfo.collectedAt);
-  assert.equal(off.nodeTypes.length, 3); assert.equal(off.models.length, 4);
+  assert.equal(off.nodeTypes.length, 3); assert.equal(off.models.length, 5);
+  assert.equal(off.models.find(model => model.value === 'encoder-Q8_0.gguf').role, 'encoder');
   const none = await collectCatalog({client: offline, fetchImpl: downFetch, lmUrl: 'http://x/v1', cacheFile: path.join(d, 'none.json')});
   assert.equal(none.nodeTypes.length, 0); assert.equal(none.sources.models.cached, false);
 });

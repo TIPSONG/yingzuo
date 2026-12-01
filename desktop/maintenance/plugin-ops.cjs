@@ -6,9 +6,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const {randomUUID} = require('node:crypto');
 const {execFile} = require('node:child_process');
 const {AppError, CODES} = require('../core/errors.cjs');
-const {DISABLED_DIR} = require('../resources/plugin-inventory.cjs');
+const {pluginPaths, installedPlugin} = require('../resources/plugin-inventory.cjs');
+const {within} = require('./transaction.cjs');
 
 function run(cmd, args, {cwd, timeoutMs = 600000, env, trimOutput = true} = {}) {
   return new Promise((resolve, reject) => execFile(cmd, args, {cwd, shell: false, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: {...process.env, GIT_TERMINAL_PROMPT: '0', ...env}}, (err, stdout, stderr) => err ? reject(Object.assign(new AppError(CODES.INTERNAL, `${path.basename(cmd)} ${args[0]} 失败：${(stderr || err.message).trim().slice(0, 2000)}`), {stdout, stderr})) : resolve({stdout: trimOutput ? stdout.trim() : stdout, stderr: stderr.trim()})));
@@ -33,41 +35,48 @@ async function pipInstall({python, requirements, cwd}) {
 }
 
 /** R07 安装：staging 克隆到固定 revision → apply 改名进入 custom_nodes → 可选安装依赖。 */
-function installPlan({comfyRoot, url, revision = null, python = null, installDeps = false, stagingRoot, allowLocal}) {
+function installPlan({comfyRoot, url, revision = null, python = null, installDeps = false, allowLocal}) {
   const src = assertGitUrl(url, {allowLocal});
   const name = pluginNameFromUrl(src);
   if (!/^[\w.-]+$/.test(name)) throw new AppError(CODES.INVALID_ARGUMENT, `插件目录名无效：${name}`);
   const nodes = path.join(comfyRoot, 'custom_nodes'), target = path.join(nodes, name);
-  if (fs.existsSync(target) || fs.existsSync(path.join(nodes, DISABLED_DIR, name))) throw new AppError(CODES.CONFLICT, `已存在同名插件：${name}`);
-  const staging = path.join(stagingRoot, `install-${name}-${Date.now()}`);
+  const locations = pluginPaths(nodes, name);
+  const ensureAbsent = () => { if (locations.some(file => fs.existsSync(file))) throw new AppError(CODES.CONFLICT, `已存在同名插件：${name}`); };
+  ensureAbsent();
+  // 同卷暂存才能直接改名发布；ComfyUI 不加载以 .disabled 结尾的目录。
+  const staging = path.join(nodes, `.yz-install-${randomUUID()}.disabled`);
+  let staged = false;
   const envDir = installDeps ? pythonEnvDir(python) : null;
   return {
     title: `安装插件 ${name}`, kind: 'plugin-install', target: name,
     roots: [nodes, ...(envDir ? [envDir] : [])], backupRoots: [...(envDir ? [envDir] : [])], requiredBytes: 512 * 1024 * 1024,
     async stage(ctx) {
+      ensureAbsent();
+      fs.mkdirSync(staging);
+      staged = true;
       await run('git', ['clone', '--quiet', src, staging], {timeoutMs: 600000});
       if (revision) await git(staging, ['checkout', '--quiet', revision]);
       ctx.revision = (await git(staging, ['rev-parse', 'HEAD'])).stdout;
       ctx.log.push(`已克隆 ${src} @ ${ctx.revision}`);
     },
     async apply(ctx) {
+      ensureAbsent();
       fs.renameSync(staging, target);
+      staged = false;
       ctx.log.push(`已放入 ${target}`);
       const req = path.join(target, 'requirements.txt');
       if (installDeps && fs.existsSync(req)) { await pipInstall({python, requirements: req, cwd: target}); ctx.log.push('已安装 Python 依赖'); }
       else if (fs.existsSync(req)) ctx.log.push('插件有 requirements.txt，未安装依赖（未勾选）。');
     },
     async check() { return fs.existsSync(path.join(target, '__init__.py')) || fs.readdirSync(target).some(f => f.endsWith('.py')); },
-    cleanup() { fs.rmSync(staging, {recursive: true, force: true}); },
+    cleanup() { if (staged) fs.rmSync(staging, {recursive: true, force: true}); },
     result: () => ({name, path: target, needsRestart: true}),
   };
 }
 /** R07 移除：移到可恢复区（trash），不删除。 */
 function removePlan({comfyRoot, name, trashDir, trash = null}) {
-  if (!/^[\w.-]+$/.test(name)) throw new AppError(CODES.INVALID_ARGUMENT, '插件名无效。');
   const nodes = path.join(comfyRoot, 'custom_nodes');
-  const from = [path.join(nodes, name), path.join(nodes, DISABLED_DIR, name)].find(p => fs.existsSync(p));
-  if (!from) throw new AppError(CODES.NOT_FOUND, `插件不存在：${name}`);
+  const from = installedPlugin(nodes, name);
   let to = path.join(trashDir, 'plugins', `${name}-${Date.now()}`);
   return {title: `移除插件 ${name}`, kind: 'plugin-remove', target: name, roots: [nodes], backupRoots: [], requiredBytes: 0,
     async apply(ctx) { if (trash) { to = trash.move(from, {kind: 'plugin', note: `插件 ${name}`}).stored; ctx.log.push(`已移到回收区 ${to}`); return; } fs.mkdirSync(path.dirname(to), {recursive: true}); try { fs.renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.cpSync(from, to, {recursive: true}); fs.rmSync(from, {recursive: true}); } ctx.log.push(`已移到可恢复区 ${to}`); },
@@ -78,23 +87,42 @@ function removePlan({comfyRoot, name, trashDir, trash = null}) {
 function updatePlan({repoDir, revision, python = null, patchesDir, title, kind = 'update', updateDeps = true, fetch = true, platform = process.platform}) {
   if (!fs.existsSync(path.join(repoDir, '.git'))) throw new AppError(CODES.UNSUPPORTED, '不是 Git 仓库，无法按 revision 更新。');
   const envDir = updateDeps ? pythonEnvDir(python) : null;
-  const plan = {title: title ?? `更新 ${path.basename(repoDir)}`, kind, target: repoDir, roots: [repoDir, ...(envDir ? [envDir] : [])], backupRoots: envDir ? [envDir] : [], requiredBytes: 256 * 1024 * 1024, pending: null,
+  // 普通内置 venv 已随仓库目录备份。指向外部卷的 venv 仍需独立快照。
+  const physicalEnv = envDir && fs.existsSync(envDir) ? fs.realpathSync(envDir) : null;
+  const extraRoots = physicalEnv && !within(fs.realpathSync(repoDir), physicalEnv) ? [physicalEnv] : [];
+  const plan = {title: title ?? `更新 ${path.basename(repoDir)}`, kind, target: repoDir, roots: [repoDir, ...extraRoots], backupRoots: extraRoots, requiredBytes: 256 * 1024 * 1024, pending: null,
     async stage(ctx) {
+      const gitDir = (await git(repoDir, ['rev-parse', '--absolute-git-dir'])).stdout;
+      const commonDir = (await git(repoDir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout;
+      if (![gitDir, commonDir].every(dir => within(fs.realpathSync(repoDir), fs.realpathSync(dir)))) {
+        throw new AppError(CODES.UNSUPPORTED, '此检出使用目录外的 Git 元数据，维护备份无法恢复其 HEAD 和索引。请在管理该工作树的 Git 仓库更新。');
+      }
       if (fetch) await git(repoDir, ['fetch', '--quiet', '--tags', 'origin'], {timeoutMs: 300000});
-      ctx.target = (await git(repoDir, ['rev-parse', `${revision}^{commit}`])).stdout;
+      ctx.target = (await git(repoDir, ['rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`])).stdout;
       ctx.before = (await git(repoDir, ['rev-parse', 'HEAD'])).stdout;
-      const diff = (await git(repoDir, ['diff', '--binary', 'HEAD'])).stdout;
-      ctx.patchFile = null;
-      if (diff) { fs.mkdirSync(patchesDir, {recursive: true}); ctx.patchFile = path.join(patchesDir, `${path.basename(repoDir)}-${ctx.before.slice(0, 8)}-${Date.now()}.patch`); fs.writeFileSync(ctx.patchFile, diff + '\n'); ctx.log.push(`本地改动已保存为补丁 ${ctx.patchFile}`); }
+      if ((await git(repoDir, ['ls-files', '--unmerged'])).stdout) throw new AppError(CODES.CONFLICT, '仓库有未解决的合并冲突，请解决后再更新。');
+      ctx.patches = [];
+      for (const part of ['index', 'worktree']) {
+        const flags = part === 'index' ? ['--cached'] : [];
+        fs.mkdirSync(patchesDir, {recursive: true});
+        const file = path.join(patchesDir, `${path.basename(repoDir)}-${ctx.before.slice(0, 8)}-${randomUUID()}-${part}.patch`);
+        // 让 Git 直接落盘，保留旧编码源文件的原始字节及补丁末尾空白。
+        await git(repoDir, ['diff', '--no-ext-diff', '--no-textconv', '--binary', '--output=' + file, ...flags]);
+        if (!fs.statSync(file).size) { fs.unlinkSync(file); continue; }
+        ctx.patches.push({part, file});
+        ctx.log.push(`本地改动已保存为补丁 ${file}`);
+      }
       // R03/D07：切换前先验证补丁可在目标版本上重放（临时索引，不动工作区）；不能重放则阻止，环境不变
-      if (ctx.patchFile) {
-        const idx = path.join(os.tmpdir(), `yz-idx-${process.pid}-${Date.now()}`);
+      if (ctx.patches.length) {
+        const idx = path.join(os.tmpdir(), `yz-idx-${randomUUID()}`);
+        const env = {GIT_INDEX_FILE: idx};
         try {
-          await git(repoDir, ['read-tree', ctx.target], {env: {GIT_INDEX_FILE: idx}});
-          await git(repoDir, ['apply', '--cached', '--check', ctx.patchFile], {env: {GIT_INDEX_FILE: idx}});
+          await git(repoDir, ['read-tree', ctx.target], {env});
+          for (const {file} of ctx.patches) await git(repoDir, ['apply', '--cached', '--whitespace=nowarn', file], {env});
         } catch (e) {
-          plan.pending = {patchFile: ctx.patchFile, reason: e.message.slice(0, 1000)};
-          throw new AppError(CODES.CONFLICT, `本地改动无法在目标版本上重放，已取消更新（环境未改动）。补丁保存在 ${ctx.patchFile}，可手动合并后再更新。`, {details: plan.pending});
+          const files = ctx.patches.map(p => p.file);
+          plan.pending = {patchFile: files[0], patchFiles: files, reason: e.message.slice(0, 1000)};
+          throw new AppError(CODES.CONFLICT, `本地改动无法在目标版本上重放，已取消更新。补丁保存在 ${files.join('、')}。`, {details: plan.pending});
         } finally { fs.rmSync(idx, {force: true}); }
       }
       // --force 会覆盖 ignored 文件及文件/目录祖先冲突，必须一并预检。
@@ -115,16 +143,15 @@ function updatePlan({repoDir, revision, python = null, patchesDir, title, kind =
     async apply(ctx) {
       // 本地改动已在补丁文件和事务备份中，强制切换（不依赖 git 用户身份，不用 stash）
       await git(repoDir, ['checkout', '--quiet', '--force', '--detach', ctx.target]);
-      if (ctx.patchFile) {
-        // 已预检；仍失败则抛出，由事务恢复到更新前（不把“干净目标版本 + 待处理补丁”记为成功）
-        await git(repoDir, ['apply', ctx.patchFile]); ctx.log.push('本地改动已重放');
-      }
+      for (const {part, file} of ctx.patches) await git(repoDir, ['apply', '--whitespace=nowarn', ...(part === 'index' ? ['--index'] : []), file]);
       if (updateDeps && ctx.reqAfter !== null && ctx.reqAfter !== ctx.reqBefore) { await pipInstall({python, requirements: path.join(repoDir, 'requirements.txt'), cwd: repoDir}); ctx.log.push('requirements.txt 有变化，已安装依赖'); }
     },
     async check(ctx) {
       if ((await git(repoDir, ['rev-parse', 'HEAD'])).stdout !== ctx.target) return false;
       // 补丁效果仍在：反向应用可行即说明改动存在于工作区
-      if (ctx.patchFile) { try { await git(repoDir, ['apply', '--reverse', '--check', ctx.patchFile]); } catch { return false; } }
+      for (const {part, file} of ctx.patches) {
+        try { await git(repoDir, ['apply', '--reverse', '--check', ...(part === 'index' ? ['--cached'] : []), file]); } catch { return false; }
+      }
       if (updateDeps && python && plan.checkModules?.length) { try { await run(python, ['-c', plan.checkModules.map(m => `import ${m}`).join(';')], {timeoutMs: 120000}); } catch { return false; } }
       return true;
     },

@@ -60,6 +60,7 @@ test('paired browser renders the workbench, targets the isolated canvas, and sto
         ...shellData(config, 'webui-test-data'),
         'services.status': {comfy: {summary: 'ready', url: 'http://127.0.0.1:8188/'}, lmstudio: {summary: 'offline'}},
         'tasks.preview': {bindings: {references: [{nodeId: '42', value: 'initial.png'}]}}, 'tasks.refs': refs,
+        'trash.list': {bytes: 30, items: [{id: 'test-id', kind: 'favorite', origin: '/saved/image.png', bytes: 30, exists: true}]},
       };
       return Object.hasOwn(data, method) ? {ok: true, data: data[method]} : {ok: false, error: {message: method}};
     },
@@ -131,6 +132,12 @@ test('paired browser renders the workbench, targets the isolated canvas, and sto
   await page.click('#r-list [data-clear="42"]');
   await page.waitForFunction(() => document.querySelector('#r-list').textContent.includes('initial.png'));
   assert.deepEqual(refs, []);
+  await page.click('[data-x="done"]');
+  await page.click('#nav [data-page="resources"]');
+  await page.click('#rs-trash');
+  await page.waitForFunction(() => document.querySelector('#rs-maint')?.textContent.includes('/saved/image.png'));
+  assert.match(await page.$eval('#rs-maint', el => el.textContent), /请在桌面版恢复或清理/);
+  assert.equal(await page.$('#rs-maint [data-t]'), null);
   assert.deepEqual(errors, []);
 });
 

@@ -58,6 +58,33 @@ test('E09：本地检查——空图、断开的连线、缺少节点类型、�
   assert.ok(checkPrompt(r, {objectInfo}).some(i => /没有输出节点/.test(i.message)));
   assert.deepEqual(checkPrompt(gemmaPrompt(), {objectInfo}), []);
 });
+test('E09：Qwen 文生图与多图编辑使用零个或多个展开后的参考图输入', () => {
+  const prompt = gemmaPrompt();
+  prompt[4] = {class_type: 'TextEncodeQwenImage21', inputs: {clip: ['2', 0], prompt: 'a denim shirt', negative_prompt: '', resolution: 1024}};
+  const template = {input: {required: {image: ['IMAGE', {}]}}, names: ['image_1', 'image_2'], min: 0};
+  const required = {clip: ['CLIP'], prompt: ['STRING'], negative_prompt: ['STRING'], resolution: ['INT'], images: ['COMFY_AUTOGROW_V3', {template}]};
+  const info = {...objectInfo, TextEncodeQwenImage21: {input: {required}}};
+  const check = () => checkPrompt(prompt, {objectInfo: info});
+  assert.deepEqual(check(), []);
+  prompt[4].inputs['images.image_1'] = ['10', 0];
+  prompt[4].inputs['images.image_2'] = ['11', 0];
+  assert.deepEqual(check(), []);
+  delete prompt[4].inputs['images.image_1'];
+  template.min = 1;
+  assert.deepEqual(check().map(issue => issue.input), ['images.image_1']);
+  delete prompt[11];
+  assert.ok(check().some(issue => issue.input === 'images.image_2' && /不存在/.test(issue.message)));
+});
+test('E09：前缀模板校验编号展开的必填项，模板输入可选时可为空', () => {
+  const template = {input: {required: {image: ['IMAGE', {}]}}, prefix: 'source', min: 2, max: 4};
+  const required = {imgs: ['COMFY_AUTOGROW_V3', {template}], prompt: ['STRING']};
+  const info = {Output: {input: {required}, output_node: true}};
+  const prompt = {1: {class_type: 'Output', inputs: {'imgs.source0': 1}}};
+  const missing = () => checkPrompt(prompt, {objectInfo: info}).map(issue => issue.input);
+  assert.deepEqual(missing(), ['imgs.source1', 'prompt']);
+  template.input = {optional: {image: ['IMAGE', {}]}};
+  assert.deepEqual(missing(), ['prompt']);
+});
 test('Q08：仅润色子图不包含任何绘图节点，并接 PreviewAny 读取文本', () => {
   const sub = B.extractEnhanceOnly(gemmaPrompt(), '3', {objectInfo});
   assert.deepEqual(Object.keys(sub.prompt).sort(), ['10', '11', '3', 'yz_enhance_out']);

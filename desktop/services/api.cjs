@@ -219,17 +219,18 @@ function createApi(ctx) {
   if (ctx.taskService) Object.assign(methods, ctx.taskService.methods);
   if (ctx.extraMethods) Object.assign(methods, ctx.extraMethods);
   async function dispatch(message) {
-    const command = validateCommand(message);
-    const fn = methods[command.method];
-    if (!fn) throw new AppError(CODES.FORBIDDEN, `未知接口：${command.method}`);
+    let command;
     const started = Date.now();
     try {
+      command = validateCommand(message);
+      const fn = methods[command.method];
+      if (!fn) throw new AppError(CODES.FORBIDDEN, `未知接口：${command.method}`);
       if (editor.quitting) throw new AppError(CODES.INVALID_STATE, '正在保存并退出，请稍候。');
       const data = await fn(...command.args);
       logger.info('api ok', {method: command.method, ms: Date.now() - started});
       return {ok: true, data};
     } catch (error) {
-      logger.warn('api failed', {method: command.method, code: error.code, message: error.message});
+      logger.warn('api failed', {method: command?.method, code: error.code, message: error.message});
       return {ok: false, error: toIpcError(error.code && !(error instanceof AppError) ? new AppError(CODES[error.code] ? error.code : 'INTERNAL', error.message) : error)};
     }
   }

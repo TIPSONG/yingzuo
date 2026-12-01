@@ -61,14 +61,22 @@ async function listPlugins({comfyRoot, objectInfo, runImpl = run}) {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function assertName(name) { if (!name || /[\\/]|^\.\.?$/.test(name)) throw new AppError(CODES.INVALID_ARGUMENT, `插件名无效：${name}`); }
+function pluginPaths(nodesDir, name) {
+  if (typeof name !== 'string' || !name.trim() || name.startsWith('.') || /[\\/:\0]/.test(name)) throw new AppError(CODES.INVALID_ARGUMENT, `插件名无效：${name}`);
+  return [path.join(nodesDir, name), path.join(nodesDir, DISABLED_DIR, name), path.join(nodesDir, name + '.disabled')];
+}
+
+function installedPlugin(nodesDir, name) {
+  const present = pluginPaths(nodesDir, name).filter(dir => fs.existsSync(dir));
+  if (present.length > 1) throw new AppError(CODES.CONFLICT, `有多个同名插件目录，请先核对：${present.join('、')}`);
+  if (!present.length) throw new AppError(CODES.NOT_FOUND, `插件不存在：${name}`);
+  return present[0];
+}
 
 function disablePlugin({comfyRoot, name, reason = '', now = () => new Date().toISOString()}) {
-  assertName(name);
   const nodesDir = path.join(comfyRoot, 'custom_nodes');
-  const from = path.join(nodesDir, name), to = path.join(nodesDir, DISABLED_DIR, name);
-  if (!fs.existsSync(from)) throw new AppError(CODES.NOT_FOUND, `插件不存在或已禁用：${name}`);
-  if (fs.existsSync(to)) throw new AppError(CODES.CONFLICT, `${DISABLED_DIR} 中已有同名插件：${name}`);
+  const [from, to] = pluginPaths(nodesDir, name);
+  if (installedPlugin(nodesDir, name) !== from) throw new AppError(CODES.INVALID_STATE, `插件已禁用：${name}`);
   fs.mkdirSync(path.dirname(to), {recursive: true});
   fs.renameSync(from, to);
   writeJsonAtomic(path.join(to, '.yingzuo-disabled.json'), {disabledAt: now(), reason, originalPath: from});
@@ -76,14 +84,12 @@ function disablePlugin({comfyRoot, name, reason = '', now = () => new Date().toI
 }
 
 function enablePlugin({comfyRoot, name}) {
-  assertName(name);
   const nodesDir = path.join(comfyRoot, 'custom_nodes');
-  const from = path.join(nodesDir, DISABLED_DIR, name), to = path.join(nodesDir, name);
-  if (!fs.existsSync(from)) throw new AppError(CODES.NOT_FOUND, `未找到已禁用的插件：${name}`);
-  if (fs.existsSync(to)) throw new AppError(CODES.CONFLICT, `已有同名启用插件：${name}`);
+  const from = installedPlugin(nodesDir, name), to = path.join(nodesDir, name);
+  if (from === to) throw new AppError(CODES.CONFLICT, `已有同名启用插件：${name}`);
   fs.renameSync(from, to);
-  fs.rmSync(path.join(to, '.yingzuo-disabled.json'), {force: true});
+  if (path.dirname(from) === path.join(nodesDir, DISABLED_DIR)) fs.rmSync(path.join(to, '.yingzuo-disabled.json'), {force: true});
   return {name, enabled: true, path: to, needsRestart: true, message: '已启用，重启 ComfyUI 后生效。'};
 }
 
-module.exports = {listPlugins, disablePlugin, enablePlugin, loadedModules, DISABLED_DIR};
+module.exports = {listPlugins, disablePlugin, enablePlugin, loadedModules, pluginPaths, installedPlugin, DISABLED_DIR};

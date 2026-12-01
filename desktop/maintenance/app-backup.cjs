@@ -7,6 +7,7 @@ const path = require('node:path');
 const {createBackup, readBackup, verifyBackup} = require('./backup.cjs');
 const {RestoreEngine} = require('./restore.cjs');
 const {AppError, CODES} = require('../core/errors.cjs');
+const {writeJsonAtomic} = require('../core/fs-atomic.cjs');
 
 const DIRS = ['drafts', 'closed-workflows', 'templates', 'task-snapshots', 'task-submissions', 'references', 'favorites'];
 const FILES = [['workspace', 'workspace.json'], ['config', 'config.json'], ['reference-relations', 'reference-relations.json'], ['maintenance-holds', 'maintenance-holds.json']];
@@ -79,7 +80,7 @@ async function scheduleAppRestore(layout, dir) {
   const v = await verifyBackup(resolved);
   const problems = Array.isArray(v) ? v : v?.problems ?? [];
   if (problems.length) throw new AppError(CODES.INTEGRITY, `备份校验失败：${problems.slice(0, 3).join('；')}`);
-  fs.writeFileSync(pendingFile(layout), JSON.stringify({dir: resolved, scheduledAt: new Date().toISOString()}));
+  writeJsonAtomic(pendingFile(layout), {dir: resolved, scheduledAt: new Date().toISOString()});
   return {scheduled: true, dir: resolved, note: '退出并重新打开映作后执行；当前数据会保留为失败现场。'};
 }
 /**
@@ -98,12 +99,12 @@ async function applyPendingAppRestore(layout, {hooks} = {}) {
     if (action === 'rollback') { if (!journalId) throw new AppError(CODES.INVALID_STATE, '没有可回退的恢复记录。'); await engine.rollback(journalId); fs.rmSync(f, {force: true}); return {status: 'rolled-back', dir: p.dir, journalId}; }
     if (action === 'resume' && journalId) { const r = await engine.resume(journalId); fs.rmSync(f, {force: true}); return {status: 'restored', dir: p.dir, restoreId: journalId, result: r}; }
     const j = await engine.prepare(p.dir); journalId = j.id;
-    fs.writeFileSync(f, JSON.stringify({...p, action: 'resume', journalId})); // 中途断电：下次继续同一 journal
+    writeJsonAtomic(f, {...p, action: 'resume', journalId}); // 中途断电：下次继续同一 journal
     const r = await engine.run(j.id);
     fs.rmSync(f, {force: true});
     return {status: 'restored', dir: p.dir, restoreId: j.id, result: r};
   } catch (e) {
-    fs.writeFileSync(f, JSON.stringify({...p, action: null, journalId, error: e.message, failedAt: new Date().toISOString()}));
+    writeJsonAtomic(f, {...p, action: null, journalId, error: e.message, failedAt: new Date().toISOString()});
     return {status: 'failed', recovery: true, dir: p.dir, journalId, error: e.message};
   }
 }
@@ -122,7 +123,7 @@ function chooseAppRecovery(layout, action) {
     p = open ? {dir: open.backupDir, journalId: open.id, rebuilt: true} : {dir: null, journalId: null, rebuilt: true};
   }
   if (action === 'rollback' && !p.journalId) { fs.rmSync(f, {force: true}); return {action, note: '恢复尚未改动任何数据，已取消登记。'}; }
-  fs.writeFileSync(f, JSON.stringify({...p, action}));
+  writeJsonAtomic(f, {...p, action});
   return {action, note: '请退出并重新打开映作以执行。'};
 }
 module.exports = {createAppBackup, checkClosure, appRecoveryState, chooseAppRecovery, listAppBackups, scheduleAppRestore, applyPendingAppRestore, sourcesOf, appBackupRoot};

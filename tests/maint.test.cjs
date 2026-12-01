@@ -165,6 +165,15 @@ test('U04 成功事务：顺序为暂停→停止 owned→备份→应用→检�
   assert.deepEqual(r.events.filter(e => e.phase === 'apply').map(e => e.state), ['running', 'done']);
 });
 
+test('外部服务目录按路径边界比较，名称相近的另一个安装仍可维护', async () => {
+  const base = tmp(), other = path.join(base, 'plug');
+  const {deps, target} = txDeps(base, {services: async () => [{id:'external', owned:false, running:true, roots:[other]}]});
+  const run = () => new MaintenanceTransaction(deps).execute({title:'插件维护', roots:[target], apply:async () => {}});
+  assert.equal((await run()).status, 'done');
+  deps.services = async () => [{id:'external', owned:false, running:true, roots:[process.platform === 'win32' ? base.toUpperCase() : base]}];
+  assert.equal((await run()).error.code, 'NOT_OWNED');
+});
+
 test('C03：等待本应用任务结束期间出现外部任务——以等待后的服务状态为准，不停止、不应用、恢复租约', async () => {
   const base = tmp(); let idle = false;
   const {deps, target, calls} = txDeps(base, {services: async () => [{id: 'comfy', owned: !idle, running: true}]});

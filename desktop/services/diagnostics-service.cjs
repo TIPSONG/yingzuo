@@ -10,7 +10,7 @@ const {writeJsonAtomic} = require('../core/fs-atomic.cjs');
 const {comfyEnvironment} = require('./comfy-environment.cjs');
 const Compat = require('../../compatibility.js');
 
-const FOLDER_ROLE = {diffusion_models: 'diffusion', unet: 'diffusion', text_encoders: 'encoder', clip: 'encoder', vae: 'vae', loras: 'lora', checkpoints: 'checkpoint'};
+const FOLDER_ROLE = {diffusion_models: 'diffusion', unet: 'diffusion', unet_gguf: 'diffusion', text_encoders: 'encoder', clip: 'encoder', clip_gguf: 'encoder', vae: 'vae', loras: 'lora', checkpoints: 'checkpoint'};
 const ext = name => (String(name).split('.').pop() || '').toLowerCase();
 
 function catalogEnvironment(comfyUrl, comfyRoot, lmUrl) {
@@ -42,12 +42,16 @@ async function collectCatalog({client, fetchImpl, lmUrl, cacheFile, environment 
   // 2. 模型目录
   try {
     const folders = await client.models();
-    const models = [];
-    for (const folder of folders.filter(f => FOLDER_ROLE[f])) {
-      for (const name of await client.models(folder)) models.push({id: `${folder}/${name}`, value: name, role: FOLDER_ROLE[folder], format: ext(name), folder: `ComfyUI/models/${folder}`, evidence: 'ComfyUI /models 实时清单'});
+    const models = new Map();
+    for (const folder of folders.filter(f => Object.hasOwn(FOLDER_ROLE, f))) {
+      const role = FOLDER_ROLE[folder];
+      for (const name of await client.models(folder)) {
+        const key = role + '/' + name;
+        if (!models.has(key)) models.set(key, {id: `${folder}/${name}`, value: name, role, format: ext(name), folder, evidence: `ComfyUI /models/${folder} 实时清单`});
+      }
     }
-    out.models.push(...models);
-    sources.models = {ok: true, collectedAt: now(), count: models.length};
+    out.models.push(...models.values());
+    sources.models = {ok: true, collectedAt: now(), count: models.size};
   } catch (e) {
     sources.models = unavailable('models', e, sameComfy);
     if (sources.models.cached) out.models.push(...(cache.models ?? []).filter(m => m.role !== 'language').map(m => ({...m, evidence: 'ComfyUI /models 缓存清单'})));
