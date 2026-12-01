@@ -79,6 +79,32 @@ test('R15：同一来源（强 ETag 一致）正常续传', async t => {
   assert.equal(sha(fs.readFileSync(dest)), sha(body));
 });
 
+test('续传：总长度未知且没有计划大小或摘要时，不把部分响应发布为完整文件', async t => {
+  const body = Buffer.from('complete file contents');
+  const {m, dest, log} = setup(t, h => h.range
+    ? {status: 206, headers: {etag: '"same"', 'content-range': 'bytes 4-7/*'}, body: body.subarray(4, 8)}
+    : full(body, '"same"'), {etag: '"same"', partBytes: body.subarray(0, 4)});
+  m.pump();
+  const done = await until(m, 'dl_t');
+  assert.equal(done.state, 'completed');
+  assert.deepEqual(fs.readFileSync(dest), body);
+  assert.equal(log.length, 2);
+  assert.equal(log[1].range, undefined);
+});
+
+test('续传：服务器隐去总长时，已知计划大小或文件摘要均可一次续传完成', async t => {
+  const body = Buffer.from('complete file contents');
+  for (const metadata of [{totalBytes: body.length}, {expectedHash: sha(body)}]) {
+    const {m, dest, log} = setup(t, () => ({
+      status: 206, headers: {etag: '"same"', 'content-range': `bytes 4-${body.length - 1}/*`}, body: body.subarray(4)
+    }), {etag: '"same"', partBytes: body.subarray(0, 4), ...metadata});
+    m.pump();
+    assert.equal((await until(m, 'dl_t')).state, 'completed');
+    assert.deepEqual(fs.readFileSync(dest), body);
+    assert.equal(log.length, 1);
+  }
+});
+
 test('R15：只有 Last-Modified 时以其作 If-Range，206 返回不同 Last-Modified → 重下', async t => {
   const body = Buffer.alloc(1500, 5);
   const {m, dest, log} = setup(t, h => h.range ? {...range(body, 500, undefined), headers: {'last-modified': 'Tue, 02 Jan 2024 00:00:00 GMT', 'content-range': 'bytes 500-1499/1500'}} : {status: 200, headers: {'last-modified': 'Tue, 02 Jan 2024 00:00:00 GMT'}, body},

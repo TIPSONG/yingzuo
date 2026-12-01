@@ -92,6 +92,139 @@ test('acknowledged targeted removal of a pending job is cancelled even without a
   assert.deepEqual(s.pending, ['other-client']);
 });
 
+test('a delayed recheck respects a cancellation confirmed while its queue response was in flight', async t => {
+  const s = setup(t);
+  const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('recheck'), clientId: 'test', state: 'unknown'});
+  s.tasks.setPromptId(job.id, job.requestId);
+  const firstQueue = Promise.withResolvers();
+  const readQueue = s.client.queue;
+  s.client.queue = () => { s.client.queue = readQueue; return firstQueue.promise; };
+  s.client.cancelJob = async () => ({cancelled: true});
+  const checking = s.queue.recheck(job.id);
+  assert.equal((await s.queue.cancel(job.id)).state, 'cancelled');
+  firstQueue.resolve({queue_running: [], queue_pending: [[0, job.requestId]]});
+  assert.equal((await checking).state, 'cancelled');
+  assert.deepEqual(s.submissions, []);
+});
+
+test('enqueue during a manual recheck shares the outstanding lookup and then runs the next task', async t => {
+  const s = setup(t);
+  const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('recheck'), clientId: 'test', state: 'unknown'});
+  s.history[job.requestId] = completed();
+  const readQueue = s.client.queue;
+  const gate = Promise.withResolvers();
+  let lookups = 0;
+  s.client.queue = async () => { lookups++; await gate.promise; return readQueue(); };
+  const checking = s.queue.recheck(job.id);
+  const next = s.queue.enqueue({workflowId: 'w', snapshot: snapshot('next')});
+  await new Promise(resolve => setImmediate(resolve));
+  s.client.queue = readQueue;
+  gate.resolve();
+  assert.equal((await checking).state, 'succeeded');
+  await s.settle();
+  assert.equal(lookups, 1);
+  assert.equal(s.tasks.get(next.id).state, 'succeeded');
+  assert.deepEqual(s.submissions, [next.requestId]);
+});
+
+test('history obtained by cancellation completes a job after polling independently marked it unknown', async t => {
+  const s = setup(t);
+  const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('late history'), clientId: 'test', state: 'submitted'});
+  s.tasks.setPromptId(job.id, job.requestId);
+  s.client.cancelJob = async () => ({cancelled: true});
+  const requested = Promise.withResolvers(), reply = Promise.withResolvers();
+  const readHistory = s.client.history;
+  s.client.history = () => { s.client.history = readHistory; requested.resolve(); return reply.promise; };
+  const cancelling = s.queue.cancel(job.id);
+  await requested.promise;
+  assert.equal((await s.queue.follow(job.id)).state, 'unknown');
+  reply.resolve({[job.requestId]: completed()});
+  const result = await cancelling;
+  assert.equal(result.state, 'succeeded');
+  assert.equal(result.outputs[0].filename, 'done.png');
+});
+
+test('a late running snapshot cannot trigger global interruption after history confirms completion', async t => {
+  const s = setup(t);
+  const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('finished'), clientId: 'test', state: 'running'});
+  s.tasks.setPromptId(job.id, job.requestId);
+  const requested = Promise.withResolvers(), reply = Promise.withResolvers();
+  s.client.queue = () => { requested.resolve(); return reply.promise; };
+  let interrupts = 0;
+  s.client.interrupt = async () => { interrupts++; };
+  const cancelling = s.queue.cancel(job.id, {globalInterrupt: true});
+  await requested.promise;
+  s.history[job.requestId] = completed();
+  assert.equal((await s.queue.follow(job.id)).state, 'succeeded');
+  reply.resolve({queue_running: [[0, job.requestId]], queue_pending: []});
+  assert.equal((await cancelling).state, 'succeeded');
+  assert.equal(interrupts, 0);
+});
+
+for (const wasRunning of [true, false]) {
+  test(`late ${wasRunning ? 'running' : 'empty'} poll after cancellation produces no connection error or further requests`, async t => {
+    const s = setup(t);
+    const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('old poll'), clientId: 'test', state: 'submitted'});
+    s.tasks.setPromptId(job.id, job.requestId);
+    const requested = Promise.withResolvers(), reply = Promise.withResolvers();
+    const events = [];
+    let queueCalls = 0, historyCalls = 0, sleeps = 0;
+    s.queue.events = {emit: (name, id, payload) => events.push(payload)};
+    s.queue.sleep = async () => { sleeps++; };
+    s.client.queue = async () => {
+      if (++queueCalls === 1) { requested.resolve(); return reply.promise; }
+      return {queue_running: [], queue_pending: []};
+    };
+    s.client.history = async () => { historyCalls++; return {}; };
+    s.client.cancelJob = async () => ({cancelled: true});
+    const tracking = s.queue.follow(job.id);
+    await requested.promise;
+    assert.equal((await s.queue.cancel(job.id)).state, 'cancelled');
+    const callsAfterCancel = [queueCalls, historyCalls];
+    reply.resolve({queue_running: wasRunning ? [[0, job.requestId]] : [], queue_pending: []});
+    assert.equal((await tracking).state, 'cancelled');
+    assert.ok(!events.some(payload => payload.progress?.connection === 'lost'));
+    assert.deepEqual([queueCalls, historyCalls], callsAfterCancel);
+    assert.equal(sleeps, 0);
+  });
+}
+
+test('cancellation during the missing-job delay avoids the second history and queue lookup', async t => {
+  const s = setup(t);
+  const job = s.tasks.create({workflowId: 'w', snapshot: snapshot('missing'), clientId: 'test', state: 'submitted'});
+  s.tasks.setPromptId(job.id, job.requestId);
+  const sleeping = Promise.withResolvers(), wake = Promise.withResolvers();
+  s.queue.sleep = () => { sleeping.resolve(); return wake.promise; };
+  const calls = [];
+  s.client.history = async () => { calls.push('history'); return {}; };
+  s.client.queue = async () => { calls.push('queue'); return {queue_running: [], queue_pending: []}; };
+  s.client.cancelJob = async () => ({cancelled: true});
+  const tracking = s.queue.follow(job.id);
+  await sleeping.promise;
+  assert.equal((await s.queue.cancel(job.id)).state, 'cancelled');
+  const callsAfterCancel = [...calls];
+  wake.resolve();
+  assert.equal((await tracking).state, 'cancelled');
+  assert.deepEqual(calls, callsAfterCancel);
+});
+
+test('unchanged pending and running polls each read the local task only once', async t => {
+  const s = setup(t);
+  const readTask = s.tasks.get.bind(s.tasks);
+  for (const state of ['submitted', 'running']) {
+    const job = s.tasks.create({workflowId: 'w', snapshot: snapshot(state), clientId: 'test', state});
+    s.tasks.setPromptId(job.id, job.requestId);
+    const row = [0, job.requestId];
+    s.client.queue = async () => ({queue_running: state === 'running' ? [row] : [], queue_pending: state === 'submitted' ? [row] : []});
+    let reads = 0, readsAtSleep;
+    s.tasks.get = id => { reads++; return readTask(id); };
+    s.queue.sleep = async () => { readsAtSleep = reads; s.history[job.requestId] = completed(); };
+    assert.equal((await s.queue.follow(job.id)).state, 'succeeded');
+    assert.equal(readsAtSleep, 1);
+    s.tasks.get = readTask;
+  }
+});
+
 test('the actual targeted cancel route determines support; ambiguous failures never authorize legacy interruption', async () => {
   const responses = [
     new Response('', {status: 404}), new Response('', {status: 405}), Response.json({cancelled: false}),

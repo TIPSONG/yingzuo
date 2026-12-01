@@ -32,10 +32,18 @@ function walk(root, opts, out = [], rel = '') {
 function backupSqlite(src, dest, {driver} = {}) {
   const {loadDriver} = require('../repositories/database.cjs');
   const drv = loadDriver(driver);
-  fs.mkdirSync(path.dirname(dest), {recursive: true});
-  if (fs.existsSync(dest)) fs.rmSync(dest);
-  const db = drv.open(src, {readonly: false});
-  try { db.exec('PRAGMA busy_timeout = 5000'); db.prepare('VACUUM INTO ?').run(dest); } finally { db.close(); }
+  let db;
+  try { db = drv.open(src, {readonly: true}); }
+  catch (error) {
+    if (!fs.existsSync(src)) throw new AppError(CODES.NOT_FOUND, `备份数据库不存在：${src}`);
+    throw error;
+  }
+  try {
+    fs.mkdirSync(path.dirname(dest), {recursive: true});
+    if (fs.existsSync(dest)) fs.rmSync(dest);
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare('VACUUM INTO ?').run(dest);
+  } finally { db.close(); }
   const check = drv.open(dest, {readonly: true});
   try {
     const row = check.prepare('PRAGMA integrity_check').get();

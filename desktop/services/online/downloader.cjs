@@ -5,20 +5,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const {pipeline} = require('node:stream/promises');
+const {finished, pipeline} = require('node:stream/promises');
 const {Readable, Transform} = require('node:stream');
 const {AppError, CODES} = require('../../core/errors.cjs');
 const {CancelToken} = require('../../core/locks.cjs');
 const {publishNewFile, fileIdentity, sameIdentity} = require('../../core/publish-new-file.cjs');
-const {sha256File} = require('../../core/fs-atomic.cjs');
 
 const row = r => r && {id: r.id, source: r.source, fileId: r.file_id, urlRef: JSON.parse(r.url_ref), destination: r.destination, tempPath: r.temp_path, etag: r.etag, lastModified: r.last_modified, expectedHash: r.expected_hash, hashKind: r.hash_kind, totalBytes: r.total_bytes, receivedBytes: r.received_bytes, state: r.state, error: r.error ? JSON.parse(r.error) : null, verification: r.verification ? JSON.parse(r.verification) : null, createdAt: r.created_at, updatedAt: r.updated_at};
 const ACTIVE = ['queued', 'downloading', 'verifying'];
 
-async function hashFile(file, bytes) {
+async function hashFile(file, bytes, signal) {
   const h = crypto.createHash('sha256');
-  if (!bytes) return h;
-  await pipeline(fs.createReadStream(file, {start: 0, end: bytes - 1}), new Transform({transform(c, _e, cb) { h.update(c); cb(); }}));
+  if (bytes === 0) return h;
+  const input = fs.createReadStream(file, {signal, end: bytes == null ? undefined : bytes - 1});
+  input.on('data', chunk => h.update(chunk));
+  await finished(input, {cleanup: true});
   return h;
 }
 
@@ -37,7 +38,7 @@ class DownloadManager {
    */
   constructor({db, resolve, events, logger, fetchImpl = fetch, concurrency = 2, maxRetries = 3, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => new Date().toISOString(), platform = process.platform}) {
     Object.assign(this, {db, resolve, events, logger, fetchImpl, concurrency, maxRetries, sleep, now, platform});
-    this.tokens = new Map(); this.running = new Set();
+    this.tokens = new Map(); this.running = new Map();
   }
   get(id) { return row(this.db.get('SELECT * FROM downloads WHERE id = ?', id)); }
   list() { return this.db.all('SELECT * FROM downloads ORDER BY created_at DESC LIMIT 500').map(row); }
@@ -68,24 +69,32 @@ class DownloadManager {
     return this.get(id);
   }
   pump() {
-    for (const d of this.db.all(`SELECT * FROM downloads WHERE state = 'queued' ORDER BY created_at`).map(row)) {
+    if (this.running.size >= this.concurrency) return;
+    for (const d of this.db.all(`SELECT id, state FROM downloads WHERE state IN ('queued', 'verifying') ORDER BY created_at, rowid`)) {
       if (this.running.size >= this.concurrency) break;
       if (this.running.has(d.id)) continue;
-      this.running.add(d.id);
-      this._run(d.id).catch(e => this.logger?.error('download crashed', {id: d.id, error: e.message})).finally(() => { this.running.delete(d.id); this.tokens.delete(d.id); this.pump(); });
+      const recovery = d.state === 'verifying' ? new AbortController() : null;
+      this.running.set(d.id, recovery);
+      const work = recovery ? this._recoverPublished(this.get(d.id), recovery.signal) : this._run(d.id);
+      work.catch(error => {
+        if (d.state === 'verifying') {
+          if (this.get(d.id)?.state === 'verifying') this._update(d.id, {state: 'failed', error: {code: error.code ?? CODES.CONFLICT, message: error.message}});
+        } else this.logger?.error('download crashed', {id: d.id, error: error.message});
+      }).finally(() => { this.running.delete(d.id); this.tokens.delete(d.id); this.pump(); });
     }
   }
   pause(id) { const d = this.get(id); if (!d) throw new AppError(CODES.NOT_FOUND, '下载不存在。'); if (d.state === 'queued') return this._update(id, {state: 'paused'}); this.tokens.get(id)?.cancel('pause'); return d; }
   resume(id) { const d = this.get(id); if (!['paused', 'failed'].includes(d?.state)) throw new AppError(CODES.INVALID_STATE, '只有暂停或失败的下载可以继续。'); this._claim(d.destination, id); this._update(id, {state: 'queued', error: null}); this.pump(); return this.get(id); }
   cancel(id) {
     const d = this.get(id); if (!d) throw new AppError(CODES.NOT_FOUND, '下载不存在。');
-    if (this.running.has(id)) {
-      const token = this.tokens.get(id);
-      if (token) { token.cancel('cancel'); return d; }
-      // Startup is reading an already published file. Stop reconciliation without deleting files.
+    if (['completed', 'cancelled'].includes(d.state)) return d;
+    const token = this.tokens.get(id);
+    if (token) { token.cancel('cancel'); return d; }
+    // A published download may be waiting for a verification slot; keep both files.
+    if (d.state === 'verifying') {
+      this.running.get(id)?.abort();
       return this._update(id, {state: 'cancelled'});
     }
-    if (['completed', 'cancelled'].includes(d.state)) return d;
     try { fs.rmSync(d.tempPath, {force: true}); } catch { /* 忽略 */ }
     return this._update(id, {state: 'cancelled'});
   }
@@ -93,23 +102,18 @@ class DownloadManager {
   recoverOnStartup() {
     for (const d of this.db.all(`SELECT * FROM downloads WHERE state IN ('downloading','verifying','queued')`).map(row)) {
       if (this.running.has(d.id)) continue;
-      if (d.state === 'verifying' && (d.verification?.sha256 || d.expectedHash) && fs.existsSync(d.destination)) {
-        this.running.add(d.id);
-        this._recoverPublished(d).catch(error => {
-          if (this.get(d.id)?.state === 'verifying') this._update(d.id, {state: 'failed', error: {code: error.code ?? CODES.CONFLICT, message: error.message}});
-        }).finally(() => { this.running.delete(d.id); this.pump(); });
-        continue;
-      }
+      if (d.state === 'verifying' && (d.verification?.sha256 || d.expectedHash) && fs.existsSync(d.destination)) continue;
       const size = fs.existsSync(d.tempPath) ? fs.statSync(d.tempPath).size : 0;
       this.db.run('UPDATE downloads SET state = ?, received_bytes = ?, updated_at = ? WHERE id = ?', 'paused', size, this.now(), d.id);
     }
+    this.pump();
     return this.db.all(`SELECT * FROM downloads WHERE state = 'paused'`).map(row);
   }
-  async _recoverPublished(d) {
+  async _recoverPublished(d, signal) {
     // Publication and the SQLite commit are separate. Recheck the actual file without replacing it.
     const expected = d.verification?.sha256 ?? d.expectedHash;
     const before = fs.lstatSync(d.destination), identity = fileIdentity(d.destination);
-    if (!identity || before.size !== d.receivedBytes || await sha256File(d.destination) !== expected ||
+    if (!identity || before.size !== d.receivedBytes || (await hashFile(d.destination, null, signal)).digest('hex') !== expected ||
         !sameIdentity(identity, fileIdentity(d.destination)) || fs.lstatSync(d.destination).mtimeMs !== before.mtimeMs) {
       throw new AppError(CODES.CONFLICT, '目标文件与下载校验记录不一致，已保留目标和临时文件。');
     }
@@ -166,7 +170,9 @@ class DownloadManager {
         const restart = msg => { fs.rmSync(d.tempPath, {force: true}); return new AppError(CODES.CONFLICT, `${msg}已清除临时文件，将从头重新下载。`, {retryable: true}); };
         if (have === 0 || !m || Number(m[1]) !== have) throw restart('服务器返回的续传范围不一致，');
         const end = Number(m[2]), total = m[3] === '*' ? null : Number(m[3]);
-        if (end < have || (total != null && end !== total - 1) || (total != null && d.totalBytes != null && total !== d.totalBytes)) throw restart('续传范围与文件总大小不符，');
+        const knownSize = total ?? d.totalBytes;
+        if (knownSize == null && !d.expectedHash) throw restart('无法确认续传范围覆盖完整文件，');
+        if (end < have || (knownSize != null && end !== knownSize - 1) || (total != null && d.totalBytes != null && total !== d.totalBytes)) throw restart('续传范围与文件总大小不符，');
         if (d.etag && !isWeak(d.etag)) { if (!sameEtag(d.etag, etag)) throw restart('来源 ETag 已变化，'); }
         else if (d.lastModified && lastModified !== d.lastModified) throw restart('来源修改时间无法确认一致，');
         append = true;
@@ -182,7 +188,7 @@ class DownloadManager {
       if (d.totalBytes != null && responseTotal != null && d.totalBytes !== responseTotal) throw Object.assign(new AppError(CODES.CONFLICT, '来源文件大小与计划不一致，已停止。'), {retryable: false});
       const total = d.totalBytes ?? responseTotal;
       this._update(id, {etag, lastModified, receivedBytes: have, totalBytes: total});
-      const hash = await hashFile(d.tempPath, append ? have : 0);
+      const hash = await hashFile(d.tempPath, append ? have : 0, controller.signal);
       let received = have, lastEmit = 0;
       const meter = new Transform({transform: (chunk, _e, cb) => {
         hash.update(chunk); received += chunk.length;

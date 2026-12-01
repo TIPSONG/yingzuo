@@ -25,7 +25,9 @@ test('重启核对已发布的下载；相同大小的冲突文件和独立临�
   const foreign = Buffer.alloc(bytes.length, 7);
   fs.writeFileSync(collision.destination, foreign);
   fs.writeFileSync(cancelled.destination, bytes);
+  m.concurrency = 1;
   m.recoverOnStartup();
+  const activeAtStartup = m.running.size;
   m.cancel(cancelled.id);
   const success = await until(m, published.id, ['completed']);
   assert.equal(success.verification.sha256, digest);
@@ -39,6 +41,30 @@ test('重启核对已发布的下载；相同大小的冲突文件和独立临�
   assert.deepEqual(fs.readFileSync(cancelled.destination), bytes);
   assert.deepEqual(fs.readFileSync(cancelled.tempPath), bytes);
   assert.deepEqual(resolveCalls, []);
+  assert.equal(activeAtStartup, 1, '已发布文件的后台校验也应遵守下载并发上限');
+});
+
+test('取消进行中的重启校验会中止磁盘读取，并保留已经发布的文件', async t => {
+  const {m, db, d} = setup(t, null, {concurrency: 0});
+  const bytes = Buffer.alloc(1024 * 1024, 7);
+  const task = m.add({source: 'test', fileId: 'large', urlRef: {}, destination: path.join(d, 'large.bin'), expectedHash: sha(bytes)});
+  db.run("UPDATE downloads SET state='verifying', received_bytes=? WHERE id=?", bytes.length, task.id);
+  fs.writeFileSync(task.destination, bytes);
+  let input;
+  const createReadStream = fs.createReadStream;
+  t.mock.method(fs, 'createReadStream', (file, options) => {
+    const stream = createReadStream(file, options);
+    if (file === task.destination) {
+      input = stream;
+      stream.once('data', () => m.cancel(task.id));
+    }
+    return stream;
+  });
+  m.concurrency = 1;
+  m.recoverOnStartup();
+  await until(m, task.id, ['cancelled']);
+  assert.ok(input.bytesRead < bytes.length, '用户取消之后应停止读取剩余内容');
+  assert.deepEqual(fs.readFileSync(task.destination), bytes);
 });
 
 function server(t, state) {

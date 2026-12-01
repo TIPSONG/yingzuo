@@ -6,6 +6,7 @@ const {AppError, CODES} = require('../core/errors.cjs');
 const {CancelToken} = require('../core/locks.cjs');
 const {parseQueue, parseHistoryEntry, nodeErrorList} = require('../adapters/comfy-http.cjs');
 const {planBatch} = require('../../shared/batch-plan.cjs');
+const {TERMINAL_STATES} = require('../../shared/schema.cjs');
 const ACTIVE = ['preparing', 'submitting', 'submitted', 'running', 'reconciling'];
 
 class QueueService {
@@ -170,14 +171,27 @@ class QueueService {
         if (entry?.state) { this.finish(task, entry); continue; }
         const q = parseQueue(await client.queue());
         const isRunning = q.running.some(i => i.promptId === task.comfyPromptId), isPending = q.pending.some(i => i.promptId === task.comfyPromptId);
-        if (isRunning && task.state === 'submitted') this.tasks.transition(taskId, 'running', {reason: '后端开始执行'});
+        if (isRunning && task.state === 'submitted') {
+          const current = this.tasks.get(taskId);
+          if (current.comfyPromptId !== task.comfyPromptId) continue;
+          if (current.state === 'submitted') this.tasks.transition(taskId, 'running', {reason: '后端开始执行'});
+          else if (current.state !== 'running') continue;
+        }
         if (!isRunning && !isPending && !entry) {
           // 既不在队列也不在 history：再确认一次，仍没有则 unknown，不重发。
+          const stillTracking = () => {
+            const current = this.tasks.get(taskId);
+            return (current.state === 'submitted' || current.state === 'running') && current.comfyPromptId === task.comfyPromptId;
+          };
+          if (!stillTracking()) continue;
           await this.sleep(this.pollMs);
+          if (!stillTracking()) continue;
           const again = parseHistoryEntry((await client.history(task.comfyPromptId))?.[task.comfyPromptId]);
           if (again?.state) { this.finish(task, again); continue; }
+          if (!stillTracking()) continue;
           const q2 = parseQueue(await client.queue());
-          if (![...q2.running, ...q2.pending].some(i => i.promptId === task.comfyPromptId) && ['submitted', 'running'].includes(this.tasks.get(taskId).state)) { this.tasks.transition(taskId, 'unknown', {reason: '后端队列与历史都找不到该任务（可能被清空或服务重启）'}); continue; }
+          if (!stillTracking()) continue;
+          if (![...q2.running, ...q2.pending].some(i => i.promptId === task.comfyPromptId)) { this.tasks.transition(taskId, 'unknown', {reason: '后端队列与历史都找不到该任务（可能被清空或服务重启）'}); continue; }
         }
       } catch (e) {
         this.events?.emit('tasks.progress', taskId, {progress: {connection: 'lost', error: e.message}});
@@ -187,19 +201,17 @@ class QueueService {
   }
   /** Reconciliation and ordinary polling share completion effects; concurrent observers notify once per session. */
   notifyTerminal(task) {
-    if (!['succeeded', 'failed', 'cancelled'].includes(task.state) || this.terminalNotified.has(task.id)) return;
+    if (!TERMINAL_STATES.includes(task.state) || this.terminalNotified.has(task.id)) return;
     this.terminalNotified.add(task.id);
     try { Promise.resolve(this.onTerminal(task)).catch(e => this.logger?.warn('任务终态处理失败', {id: task.id, error: e.message})); }
     catch (e) { this.logger?.warn('任务终态处理失败', {id: task.id, error: e.message}); }
   }
   finish(task, entry) {
-    const map = {succeeded: 'succeeded', failed: 'failed', cancelled: 'cancelled'};
-    const to = map[entry.state];
     const current = this.tasks.get(task.id);
-    let from = current.state;
-    if (['succeeded', 'failed', 'cancelled'].includes(from)) { this.notifyTerminal(current); return; }
-    if (from === 'submitted' && to !== 'cancelled') { this.tasks.transition(task.id, 'running', {reason: '历史记录显示已执行'}); from = 'running'; }
-    const finished = this.tasks.transition(task.id, to, {reason: '以 history 终态确认', patch: {outputs: entry.outputs, error: entry.error, progress: {cachedNodes: entry.cachedNodes}}});
+    if (TERMINAL_STATES.includes(current.state)) { this.notifyTerminal(current); return; }
+    if (current.state === 'unknown') this.tasks.transition(task.id, 'reconciling', {reason: '收到此前状态未知任务的后端历史'});
+    if (current.state === 'submitted' && entry.state !== 'cancelled') this.tasks.transition(task.id, 'running', {reason: '历史记录显示已执行'});
+    const finished = this.tasks.transition(task.id, entry.state, {reason: '以 history 终态确认', patch: {outputs: entry.outputs, error: entry.error, progress: {cachedNodes: entry.cachedNodes}}});
     this.notifyTerminal(finished);
     this.settleIdle();
   }
@@ -207,35 +219,41 @@ class QueueService {
   async reconcile(taskId) {
     let task = this.tasks.get(taskId);
     if (task.state !== 'reconciling') task = this.tasks.transition(taskId, 'reconciling', {reason: '核对后端状态'});
-    let client;
-    try { client = this.client(); } catch (e) { this.tasks.transition(taskId, 'unknown', {reason: `无法核对：${e.message}`}); return this.tasks.get(taskId); }
-    try {
-      const candidates = [task.comfyPromptId, task.requestId].filter(Boolean);
-      const response = await client.queue();
-      let q, queueError;
-      // 格式错误不能证明任务已消失；仍可由独立的 history 确认终态。
-      try { q = parseQueue(response); } catch (error) { queueError = error; }
-      const inQueue = q && [...q.running, ...q.pending].find(i => candidates.includes(i.promptId) || i.requestId === task.requestId);
-      if (inQueue) {
-        const running = q.running.some(i => i.promptId === inQueue.promptId);
-        this.tasks.transition(taskId, running ? 'running' : 'submitted', {reason: '在后端队列中找到', patch: {comfyPromptId: inQueue.promptId}});
-        return this.tasks.get(taskId);
-      }
-      for (const id of candidates) {
-        const entry = parseHistoryEntry((await client.history(id))?.[id]);
-        if (entry?.state) { this.tasks.setPromptId(taskId, id); this.tasks.transition(taskId, 'running', {reason: '在历史中找到'}); this.finish(this.tasks.get(taskId), entry); return this.tasks.get(taskId); }
-      }
-      const all = await client.history();
-      for (const [pid, raw] of Object.entries(all ?? {})) {
-        const entry = parseHistoryEntry(raw);
-        if (entry?.requestId === task.requestId && entry.state) { this.tasks.setPromptId(taskId, pid); this.tasks.transition(taskId, 'running', {reason: '按 extra_data 标记在历史中找到'}); this.finish(this.tasks.get(taskId), entry); return this.tasks.get(taskId); }
-      }
-      if (queueError) throw queueError;
-      this.tasks.transition(taskId, 'unknown', {reason: '队列与历史都没有该请求；无法证明是否已执行，未自动重发'});
-    } catch (e) {
-      this.tasks.transition(taskId, 'unknown', {reason: `核对失败：${e.message}`});
-    }
+    let match, reason = '队列与历史都没有该请求；无法证明是否已执行，未自动重发';
+    try { match = await this.findBackendTask(task); }
+    catch (e) { reason = `核对失败：${e.message}`; }
+    // 后端响应到达前，用户可能已取消任务，或其他观察者已确认终态。
+    const current = this.tasks.get(taskId);
+    if (current.state !== 'reconciling') return current;
+    if (!match) return this.tasks.transition(taskId, 'unknown', {reason});
+    const matched = this.tasks.transition(taskId, match.state, {reason: match.reason, patch: {comfyPromptId: match.promptId}});
+    if (!match.entry) return matched;
+    this.finish(matched, match.entry);
     return this.tasks.get(taskId);
+  }
+  async findBackendTask(task) {
+    const client = this.client();
+    const candidates = new Set([task.comfyPromptId, task.requestId].filter(Boolean));
+    const response = await client.queue();
+    let q, queueError;
+    // 格式错误不能证明任务已消失；仍可由独立的 history 确认终态。
+    try { q = parseQueue(response); } catch (error) { queueError = error; }
+    const inQueue = q && [...q.running, ...q.pending].find(i => candidates.has(i.promptId) || i.requestId === task.requestId);
+    if (inQueue) {
+      const running = q.running.some(i => i.promptId === inQueue.promptId);
+      return {state: running ? 'running' : 'submitted', promptId: inQueue.promptId, reason: '在后端队列中找到'};
+    }
+    for (const promptId of candidates) {
+      const entry = parseHistoryEntry((await client.history(promptId))?.[promptId]);
+      if (entry?.state) return {state: 'running', promptId, entry, reason: '在历史中找到'};
+    }
+    const all = await client.history();
+    for (const [promptId, raw] of Object.entries(all ?? {})) {
+      const entry = parseHistoryEntry(raw);
+      if (entry?.requestId === task.requestId && entry.state) return {state: 'running', promptId, entry, reason: '按 extra_data 标记在历史中找到'};
+    }
+    if (queueError) throw queueError;
+    return null;
   }
   /** 启动恢复（Q10）：未提交 → paused；提交中/已提交 → 核对。 */
   /** R12/D08：返回的 Promise 即 ready；恢复期间 pump 等待。存量后端任务独立跟踪到终态，不依赖新任务或“继续”。 */
@@ -258,9 +276,10 @@ class QueueService {
     })();
     return this.ready;
   }
-  startFollower(id) {
+  startFollower(id, initialCheck) {
     if (this.followers.has(id)) return this.followers.get(id);
-    const p = this.follow(id, new CancelToken()).catch(e => this.logger?.warn('跟踪失败', {id, error: e.message})).finally(() => { this.followers.delete(id); this.settleIdle(); this.kick(); });
+    const follow = () => this.follow(id, new CancelToken());
+    const p = (initialCheck ? initialCheck.then(follow) : follow()).catch(e => this.logger?.warn('跟踪失败', {id, error: e.message})).finally(() => { this.followers.delete(id); this.settleIdle(); this.kick(); });
     this.followers.set(id, p); return p;
   }
   /** 重启或断连后，继续跟踪仍在后端的任务 */
@@ -276,7 +295,7 @@ class QueueService {
   async cancel(taskId, opts = {}) {
     const task = this.tasks.get(taskId);
     if (!task) throw new AppError(CODES.NOT_FOUND, '任务不存在。');
-    if (['succeeded', 'failed', 'cancelled'].includes(task.state)) return task;
+    if (TERMINAL_STATES.includes(task.state)) return task;
     if (['draft', 'queued', 'paused'].includes(task.state)) return this.tasks.transition(taskId, 'cancelled', {reason: '未提交前取消'});
     if (task.state === 'preparing') { this.tokens.get(taskId)?.cancel('用户取消'); return this.tasks.get(taskId); }
     if (task.state === 'unknown') return this.tasks.transition(taskId, 'cancelled', {reason: '用户确认放弃状态未知的任务（未向后端发送取消）'});
@@ -284,7 +303,10 @@ class QueueService {
     const client = this.client();
     const targeted = await client.cancelJob?.(task.comfyPromptId);
     if (targeted && !targeted.cancelled) return this.tasks.get(taskId);
-    const q = parseQueue(await client.queue());
+    const response = await client.queue();
+    const current = this.tasks.get(taskId);
+    if (TERMINAL_STATES.includes(current.state)) return current;
+    const q = parseQueue(response);
     if (targeted || q.pending.some(i => i.promptId === task.comfyPromptId)) {
       if (targeted) {
         this.events?.emit('tasks.progress', taskId, {progress: {cancelRequested: true, mode: 'job'}});
@@ -297,7 +319,7 @@ class QueueService {
       // Dequeued jobs have no Comfy history; if execution won the race, preserve its terminal result.
       const entry = parseHistoryEntry((await client.history(task.comfyPromptId))?.[task.comfyPromptId]);
       const latest = this.tasks.get(taskId);
-      if (['succeeded', 'failed', 'cancelled'].includes(latest.state)) return latest;
+      if (TERMINAL_STATES.includes(latest.state)) return latest;
       if (entry?.state) { this.finish(latest, entry); return this.tasks.get(taskId); }
       return this.tasks.transition(taskId, 'cancelled', {reason: '从后端队列移除'});
     }
@@ -318,10 +340,10 @@ class QueueService {
     const t = this.tasks.get(taskId);
     if (t?.state !== 'unknown') throw new AppError(CODES.INVALID_STATE, '只有状态未知的任务需要核对。');
     this.tasks.transition(taskId, 'reconciling', {reason: '用户要求重新核对'});
-    await this.reconcile(taskId);
-    const result = this.tasks.get(taskId);
-    if (['submitted', 'running', 'reconciling'].includes(result.state)) this.startFollower(taskId);
-    else this.notifyTerminal(result);
+    const checking = this.reconcile(taskId);
+    this.startFollower(taskId, checking); // 新任务从核对开始就等待此观察者，避免重复请求和状态转移。
+    const result = await checking;
+    this.notifyTerminal(result);
     this.settleIdle();
     return result;
   }

@@ -79,6 +79,16 @@ test('U02 备份：复制含未提交修改的文件、排除权重、SQLite 一
   assert.equal((await verifyBackup(dir)).ok, false);
 });
 
+test('U02 已选的数据库来源丢失时拒绝备份，不会新建空库或发布快照', async t => {
+  const base = tmp();
+  t.after(() => fs.rmSync(base, {recursive: true, force: true}));
+  const source = path.join(base, 'missing.sqlite');
+  const backupRoot = path.join(base, 'backups');
+  await assert.rejects(createBackup({backupRoot, databases: [{id: 'app', path: source}], id: 'missing-source'}), {code: 'NOT_FOUND'});
+  assert.equal(fs.existsSync(source), false);
+  assert.equal(fs.existsSync(path.join(backupRoot, 'missing-source', 'COMPLETE')), false);
+});
+
 test('U02 未完成的备份不可用', async () => {
   const base = tmp(); const d = path.join(base, 'x'); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'f'), '1');
   const {dir} = await createBackup({backupRoot: path.join(base, 'b'), sources: [{id: 'x', path: d}], id: 'b'});
