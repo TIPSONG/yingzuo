@@ -11,6 +11,12 @@ const waiters = new Map(); // taskId → resolve（等待终态）
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'unknown']);
 
 function canRun() { return typeof current === 'object' && current && current.activeId && current.connected; }
+function queueWaitHint(detailed = false) {
+  if (queueState.waiting === 'service') return '暂时无法读取 ComfyUI 队列，连接恢复后会自动继续。';
+  if (queueState.waiting === 'backend') return '正在等待 ComfyUI 完成先前提交的任务。';
+  if (queueState.external?.length && detailed) return `后端有 ${queueState.external.length} 个其他来源的任务（ComfyUI 原生或其他客户端），本应用会等待它们结束再提交，不会接管或取消。`;
+  return queueState.waiting === 'external' ? '后端有其他任务，本应用任务会在其后提交' : '';
+}
 async function tabForSubmission() {
   const tabId = current.activeId;
   if (!await flushParameterEdit() || current.activeId !== tabId || S.createOverlayOpen || !canRun()) return null;
@@ -19,7 +25,7 @@ async function tabForSubmission() {
 function syncRunBar() {
   const ok = canRun();
   for (const id of ['#run-task', '#run-batch', '#run-enhance', '#run-refs']) q(id).disabled = !ok;
-  q('#run-hint').textContent = ok ? (queueState.waiting === 'external' ? '后端有其他任务，本应用任务会在其后提交' : queueState.paused ? '队列已暂停' : '') : '打开工作流并连接 ComfyUI 后可运行';
+  q('#run-hint').textContent = !ok ? '打开工作流并连接 ComfyUI 后可运行' : queueState.paused ? '队列已暂停' : queueWaitHint();
 }
 setInterval(syncRunBar, 1000);
 
@@ -171,8 +177,7 @@ function describeError(t) {
 function renderQueue() {
   const active = tasks.filter(t => !TERMINAL.has(t.state) && t.state !== 'paused').length;
   const badge = q('#queue-badge'); badge.hidden = !active; badge.textContent = active;
-  const ext = queueState.external?.length ? `后端有 ${queueState.external.length} 个其他来源的任务（ComfyUI 原生或其他客户端），本应用会等待它们结束再提交，不会接管或取消。` : '';
-  q('#queue-state').textContent = [queueState.paused ? '提交已暂停（重启后未提交的任务默认暂停，确认后点“继续”）。' : '按加入顺序逐个提交。', ext].filter(Boolean).join(' ');
+  q('#queue-state').textContent = [queueState.paused ? '提交已暂停（重启后未提交的任务默认暂停，确认后点“继续”）。' : '按加入顺序逐个提交。', queueWaitHint(true)].filter(Boolean).join(' ');
   q('#queue-list').innerHTML = tasks.length ? tasks.map(t => {
     const p = t.progress ?? {};
     const prog = t.state === 'running' && p.max ? `<progress value="${Number(p.value) || 0}" max="${Number(p.max)}"></progress> 节点 ${esc(p.node ?? '')}` : '';

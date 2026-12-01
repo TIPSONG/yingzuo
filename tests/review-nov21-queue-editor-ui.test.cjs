@@ -44,11 +44,26 @@ async function editorPage(t) {
   await page.evaluateOnNewDocument(() => {
     const shellApi = window.yingzuo, desktop = window.yingzuoDesktop;
     const submitted = window.submitted = [], listeners = [];
-    const state = {activeId: 'w', connected: true, currentView: 'editor', tabs: [{id: 'w', title: '编辑测试', mode: 'parameters', revision: 1}]};
+    const state = {activeId: 'w', connected: true, currentView: 'editor', tabs: [
+      {id: 'w', title: '编辑测试', mode: 'parameters', revision: 1},
+      {id: 'other', title: '另一个工作流', mode: 'parameters', revision: 1},
+    ]};
     let saved = 'Original';
     const snapshot = () => ({graph: {nodes: []}, nodes: [{nodeId: '1', type: 'Text', title: 'Prompt', widgets: [{name: 'text', type: 'customtext', editable: true, value: saved}]}]});
     desktop.boot = async () => ({ok: true, state, snapshot: snapshot(), templates: []});
     desktop.showEditor = desktop.boot;
+    window.savedDrafts = [];
+    desktop.save = async () => { window.savedDrafts.push(saved); return {ok: true, state, snapshot: snapshot()}; };
+    window.editorActions = [];
+    for (const method of ['exportWorkflow', 'duplicateTab', 'activateTab', 'setMode', 'importWorkflow', 'newBlank']) {
+      desktop[method] = async (...args) => {
+        window.editorActions.push([method, ...args, saved]);
+        return {ok: true, state, snapshot: snapshot()};
+      };
+    }
+    const statusListeners = [];
+    desktop.onStatus = notify => statusListeners.push(notify);
+    window.switchEditorTab = () => statusListeners.forEach(notify => notify({...state, activeId: 'other', snapshot: snapshot()}));
     desktop.applyParameters = async ([field]) => {
       await new Promise(resolve => { window.finishWrite = resolve; });
       saved = field.value; state.tabs[0].revision++; return {ok: true, state, snapshot: snapshot()};
@@ -101,6 +116,73 @@ test('Ctrl+Enter waits for the edited prompt, ignores key repeats and respects n
   await page.click('#e-in'); await shortcut(page);
   await page.click('.modal [data-x="no"]');
   assert.deepEqual(await page.evaluate(() => window.submitted), ['Original edited']);
+  assert.deepEqual(page.captureErrors, []);
+});
+
+test('Ctrl+S saves the visible prompt after its pending write and only in the creation workspace', {skip}, async t => {
+  const page = await editorPage(t);
+  await page.click('#fields textarea');
+  await page.keyboard.press('End'); await page.keyboard.type(' revised');
+  await page.keyboard.down('Control'); await page.keyboard.down('s'); await page.keyboard.down('s');
+  await page.keyboard.up('s'); await page.keyboard.up('Control');
+  assert.deepEqual(await page.evaluate(() => window.savedDrafts), [], 'must wait for the field write');
+  await page.waitForFunction(() => typeof window.finishWrite === 'function');
+  await page.evaluate(() => window.finishWrite());
+  await page.waitForFunction(() => window.savedDrafts.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.savedDrafts), ['Original revised']);
+
+  await page.click('#nav [data-page="settings"]');
+  await page.keyboard.down('Control'); await page.keyboard.press('s'); await page.keyboard.up('Control');
+  assert.deepEqual(await page.evaluate(() => window.savedDrafts), ['Original revised']);
+  assert.deepEqual(page.captureErrors, []);
+});
+
+test('clicking Save draft with a focused prompt waits for its write and completes the explicit save', {skip}, async t => {
+  const page = await editorPage(t);
+  await page.click('#fields textarea');
+  await page.keyboard.press('End'); await page.keyboard.type(' clicked');
+  await page.click('#save');
+  await page.waitForFunction(() => typeof window.finishWrite === 'function');
+  assert.deepEqual(await page.evaluate(() => window.savedDrafts), []);
+  await page.evaluate(() => window.finishWrite());
+  await page.waitForFunction(() => !document.querySelector('#save').disabled);
+  assert.deepEqual(await page.evaluate(() => window.savedDrafts), ['Original clicked']);
+  assert.deepEqual(page.captureErrors, []);
+});
+
+test('the first workflow toolbar or tab click waits for the edited field', {skip}, async t => {
+  const page = await editorPage(t);
+  for (const [selector, method, ...args] of [
+    ['#export', 'exportWorkflow'], ['#duplicate', 'duplicateTab'],
+    ['#tabs [data-tab="other"]', 'activateTab', 'other'], ['[data-mode="graph"]', 'setMode', 'graph'],
+    ['#import', 'importWorkflow'], ['#blank', 'newBlank'],
+  ]) {
+    await t.test(method, async () => {
+      await page.click('#fields textarea');
+      await page.keyboard.press('End'); await page.keyboard.type('!');
+      const value = await page.$eval('#fields textarea', input => input.value);
+      await page.evaluate(() => { window.editorActions.length = 0; });
+      await page.click(selector);
+      await page.waitForFunction(() => document.querySelector('#fields').inert);
+      assert.deepEqual(await page.evaluate(() => window.editorActions), []);
+      await page.evaluate(() => window.finishWrite());
+      await page.waitForFunction(() => !document.querySelector('#fields').inert);
+      assert.deepEqual(await page.evaluate(() => window.editorActions), [[method, ...args, value]]);
+    });
+  }
+  assert.deepEqual(page.captureErrors, []);
+});
+
+test('an editor action waiting on a field write does not act on a newly active tab', {skip}, async t => {
+  const page = await editorPage(t);
+  await page.click('#fields textarea');
+  await page.keyboard.type('changed');
+  await page.click('#export');
+  await page.waitForFunction(() => typeof window.finishWrite === 'function');
+  await page.evaluate(() => { window.switchEditorTab(); window.finishWrite(); });
+  await page.waitForSelector('#tabs [data-tab="other"][aria-selected="true"]');
+  await page.waitForFunction(() => !document.querySelector('#fields').inert);
+  assert.deepEqual(await page.evaluate(() => window.editorActions), []);
   assert.deepEqual(page.captureErrors, []);
 });
 

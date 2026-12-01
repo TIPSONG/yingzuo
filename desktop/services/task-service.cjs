@@ -137,11 +137,11 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
   });
   /** A03：按设置（或单次覆盖）调整已登记保存节点的输出前缀；返回调整后的 prompt 与改动说明。 */
   const workflowIdOf = c => stableWorkflowId({templateId: c.templateId, uiGraph: c.uiGraph}) ?? c.tabId;
-  function withPrefix(prompt, c, mode) {
+  function withPrefix(prompt, c, mode, workflowId) {
     const m = mode ?? configRepo.config.output?.prefixMode ?? 'none';
     if (m === 'none') return {prompt, prefix: null};
     // R20：目录用稳定工作流身份；SaveImageAdvanced 等按 object_info 确认前缀字段
-    const dir = prefixDir({mode: m, workflowId: workflowIdOf(c), workflowName: c.title});
+    const dir = prefixDir({mode: m, workflowId: workflowId ?? workflowIdOf(c), workflowName: c.title});
     const r = planSavePrefix(prompt, {dir, objectInfo: cachedObjectInfo()});
     return {prompt: r.prompt, prefix: {dir, changed: r.changed, untouched: r.untouched}};
   }
@@ -221,8 +221,9 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
     enqueueCompiled: (c, prompt, {kind = 'generate', params = null, meta = {}, references, prefixMode} = {}) => {
       const p = withPrefix(prompt, c, prefixMode);
       assertRunnable(checkPrompt(p.prompt, {objectInfo: c.objectInfo}));
-      checkFinalPrompt(c, p.prompt, c.objectInfo);
-      return enqueue({kind, workflowId: workflowIdOf(c), inputRevision: c.revision, snapshot: snapshotFor(c, p.prompt, {references: refsForRun(c.tabId, references), params, meta: {...(p.prefix ? {outputPrefix: p.prefix} : {}), ...formIdentity(c, p.prompt), ...meta}})});
+      const form = formOf(c);
+      checkFinalPrompt(c, form, p.prompt, c.objectInfo);
+      return enqueue({kind, workflowId: workflowIdOf(c), inputRevision: c.revision, snapshot: snapshotFor(c, p.prompt, {references: refsForRun(c.tabId, references), params, meta: {...(p.prefix ? {outputPrefix: p.prefix} : {}), ...formIdentity(c, form, p.prompt), ...meta}})});
     },
     enqueue,
     enqueueGroup: specs => queue.enqueueGroup(specs.map(sp => ({...sp, snapshot: redactSnapshot(sp.snapshot)}))),
@@ -233,16 +234,17 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
   const formOf = c => (c.templateId && formProvider ? formProvider(c.templateId, c.templateVersionId ?? null) : null);
   /** S07：任务快照记录使用的模板/表单版本（参数已经由面板写入图中）。 */
   // C06：只要来自模板就记录模板来源（表单为空也保留，模板首图缩略图不漏接）；有表单时记录版本与实际使用值
-  const formIdentity = (c, prompt = c.apiPrompt) => {
+  const formIdentity = (c, form, prompt) => {
     if (!c.templateId) return {};
-    const f = formOf(c);
-    if (!f?.fields?.length) return {templateId: c.templateId, form: {templateId: c.templateId, versionId: f?.versionId ?? c.templateVersionId ?? null, pinned: !!f?.pinned, fields: null}};
-    const values = Object.fromEntries(f.fields.map((b, i) => [i, prompt?.[b.nodeId]?.inputs?.[b.fieldName] ?? null]));
-    return {templateId: c.templateId, form: {templateId: c.templateId, versionId: f.versionId ?? null, pinned: !!f.pinned, fields: f.fields, values}};
+    const identity = {templateId: c.templateId, versionId: form?.versionId ?? c.templateVersionId ?? null, pinned: !!form?.pinned};
+    // [] 表示已确认表单为空；null 留给需要按历史版本补读字段的快照。
+    if (!form?.fields?.length) return {templateId: c.templateId, form: {...identity, fields: form ? [] : null}};
+    const values = Object.fromEntries(form.fields.map((b, i) => [i, prompt?.[b.nodeId]?.inputs?.[b.fieldName] ?? null]));
+    return {templateId: c.templateId, form: {...identity, fields: form.fields, values}};
   };
   /** C06：运行、批量、润色在编译后统一校验表单映射与实际值（不因没有传 formValues 就跳过）。 */
-  function checkFormForRun(c, formValues = null) {
-    const form = formOf(c); if (!form?.fields?.length) return;
+  function checkFormForRun(c, form, formValues = null) {
+    if (!form?.fields?.length) return;
     const map = F.validateMapping(form.fields, c.apiPrompt);
     const bad = map.filter(m => m.status !== 'ok');
     if (bad.length) throw new AppError(CODES.INVALID_STATE, `表单有 ${bad.length} 个字段映射失效：${bad[0].binding.label ?? bad[0].binding.fieldName}——${bad[0].reason} 请在表单设置中重新绑定或移除后再运行。`, {details: {bad: bad.map(m => ({label: m.binding.label ?? m.binding.fieldName, status: m.status}))}});
@@ -250,11 +252,10 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
   }
   /** RV07：全部覆盖（formValues、绑定值、批量变化、params、采用润色）完成后，对最终 prompt 再校验：
    * 表单映射与约束（类型/范围/步长/选项），以及被覆盖输入的节点定义约束（枚举选项、数值范围）。 */
-  function checkFinalPrompt(c, prompt, info, label = '') {
+  function checkFinalPrompt(c, form, prompt, info, label = '') {
     const at = label ? `${label}：` : '';
     const enhancer = B.findEnhancers(prompt)[0];
     if (enhancer) assertRunnable(B.checkEnhancerRun(prompt, enhancer, {contextLength: configRepo.config.gemma?.contextLength, maxReferenceImages: configRepo.config.gemma?.maxReferenceImages}));
-    const form = formOf(c);
     if (form?.fields?.length) {
       const map = F.validateMapping(form.fields, prompt);
       for (const m of map) {
@@ -281,8 +282,8 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
     }
   }
   /** RV07：快照里的表单值记录实际最终提交值。 */
-  const finalForm = (custom, c, prompt) => {
-    if (!custom.form) return formIdentity(c, prompt);
+  const finalForm = (custom, c, form, prompt) => {
+    if (!custom.form) return formIdentity(c, form, prompt);
     const values = Object.fromEntries(custom.form.fields.map((b, i) => [i, prompt?.[b.nodeId]?.inputs?.[b.fieldName] ?? null]));
     return {templateId: custom.form.templateId, form: {...custom.form, values, requestedValues: custom.form.values}};
   };
@@ -311,9 +312,8 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
     if (plan.total * params.length > maxBatch()) throw new AppError(CODES.INVALID_ARGUMENT, `批量共 ${plan.total * params.length} 个任务，超过上限 ${maxBatch()}。`);
     return plan.items.flatMap(it => params.map(p => ({prompt: it.prompt, seed: it.seed, params: {...p, ...it.values}})));
   }
-  function applyCustomForm(c, prompt, formValues) {
+  function applyCustomForm(c, form, prompt, formValues) {
     if (formValues === undefined || formValues === null) return {prompt, form: null};
-    const form = formOf(c);
     if (!form?.fields?.length) throw new AppError(CODES.INVALID_STATE, '该标签没有已保存的自定义表单。');
     try { return {prompt: F.applyForm(form.fields, prompt, formValues), form: {templateId: c.templateId, versionId: form.versionId ?? null, fields: form.fields, values: formValues}}; }
     catch (e) { throw new AppError(CODES.INVALID_ARGUMENT, e.message); }
@@ -353,14 +353,15 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
     'tasks.run': async (tabId, options = {}) => {
       const c = await compile(tabId, {expectedRevision: options.expectedRevision});
       assertRunnable(c.issues);
-      checkFormForRun(c, options.formValues);
-      const custom = applyCustomForm(c, c.apiPrompt, options.formValues);
+      const form = formOf(c);
+      checkFormForRun(c, form, options.formValues);
+      const custom = applyCustomForm(c, form, c.apiPrompt, options.formValues);
       let prompt = B.applyValues(custom.prompt, c.bindings, options.values);
       const enh = c.bindings.enhancer;
       if (enh && options.adoptedText) { try { prompt = B.adoptEnhanced(prompt, enh, options.adoptedText, {objectInfo: await getObjectInfo()}); } catch (e) { throw new AppError(CODES.INVALID_ARGUMENT, e.message); } }
-      checkFinalPrompt(c, prompt, await getObjectInfo());
+      checkFinalPrompt(c, form, prompt, await getObjectInfo());
       const p = withPrefix(prompt, c, options.prefixMode);
-      return enqueue({workflowId: workflowIdOf(c), inputRevision: c.revision, snapshot: snapshotFor(c, p.prompt, {references: refsForRun(c.tabId, options.references), params: options.values, meta: {...(p.prefix ? {outputPrefix: p.prefix} : {}), ...(options.adoptedText ? {adopted: String(options.adoptedText)} : {}), ...finalForm(custom, c, prompt)}})});
+      return enqueue({workflowId: workflowIdOf(c), inputRevision: c.revision, snapshot: snapshotFor(c, p.prompt, {references: refsForRun(c.tabId, options.references), params: options.values, meta: {...(p.prefix ? {outputPrefix: p.prefix} : {}), ...(options.adoptedText ? {adopted: String(options.adoptedText)} : {}), ...finalForm(custom, c, form, prompt)}})});
     },
     /** Q10：批量。按提示词 × seed × 参数展开，同一分组 FIFO。 */
     'tasks.previewBatch': async (tabId, spec) => { const c = await compile(tabId); return {count: batchItems(c, spec).length, max: maxBatch(), bindings: c.bindings, issues: c.issues}; },
@@ -370,20 +371,23 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
       const items = batchItems(c, spec);
       if ((spec.prompts?.length > 0) && !c.bindings.prompt) throw new AppError(CODES.INVALID_ARGUMENT, '无法确定此工作流的提示词输入，不能批量替换提示词。');
       if (items.some(i => i.seed !== null) && !(c.bindings.seed && (!c.bindings.seed.readonly || c.bindings.seedSource))) throw new AppError(CODES.INVALID_ARGUMENT, '无法确定此工作流的 seed 输入。');
-      checkFormForRun(c, spec.formValues);
-      const custom = applyCustomForm(c, c.apiPrompt, spec.formValues); // D04：批量同样按自定义表单写入
+      const form = formOf(c);
+      checkFormForRun(c, form, spec.formValues);
+      const custom = applyCustomForm(c, form, c.apiPrompt, spec.formValues); // D04：批量同样按自定义表单写入
       const groupId = crypto.randomUUID();
       const info = await getObjectInfo();
       // RV07：整组先全部算出最终 prompt 并校验，任一项无效整组零入队
       const finals = items.map((item, i) => {
         const values = {...item.params, ...(item.prompt !== null ? {prompt: item.prompt} : {}), ...(item.seed !== null ? {seed: item.seed} : {})};
         const finalPrompt = B.applyValues(custom.prompt, c.bindings, values);
-        checkFinalPrompt(c, finalPrompt, info, `第 ${i + 1} 个任务`);
+        checkFinalPrompt(c, form, finalPrompt, info, `第 ${i + 1} 个任务`);
         return {values, finalPrompt};
       });
+      const references = refsForRun(c.tabId, spec.references);
+      const workflowId = workflowIdOf(c);
       const specs = finals.map(({values, finalPrompt}) => {
-        const p = withPrefix(finalPrompt, c, spec.prefixMode);
-        return {workflowId: workflowIdOf(c), inputRevision: c.revision, groupId, snapshot: snapshotFor(c, p.prompt, {references: refsForRun(c.tabId, spec.references), params: values, meta: {...(p.prefix ? {outputPrefix: p.prefix} : {}), ...finalForm(custom, c, finalPrompt)}})}; // C06：批量沿用同一表单身份
+        const p = withPrefix(finalPrompt, c, spec.prefixMode, workflowId);
+        return {workflowId, inputRevision: c.revision, groupId, snapshot: snapshotFor(c, p.prompt, {references, params: values, meta: {...(p.prefix ? {outputPrefix: p.prefix} : {}), ...finalForm(custom, c, form, finalPrompt)}})}; // C06：批量沿用同一表单身份
       });
       const created = submissions.enqueueGroup(specs);
       return {groupId, tasks: created};
@@ -393,16 +397,17 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
       const c = await compile(tabId, {expectedRevision});
       const enh = c.bindings.enhancer;
       if (!enh) throw new AppError(CODES.NOT_FOUND, '此工作流没有 Gemma 润色节点。');
-      checkFormForRun(c);
+      const form = formOf(c);
+      checkFormForRun(c, form);
       let prompt = c.apiPrompt;
       if (typeof text === 'string' && text.trim()) { try { prompt = B.setEnhancerOriginal(prompt, enh, text); } catch (e) { throw new AppError(CODES.INVALID_ARGUMENT, e.message); } }
       const info = await getObjectInfo();
       if (!info) throw new AppError(CODES.SERVICE_UNAVAILABLE ?? CODES.INTERNAL, '无法读取 ComfyUI 节点信息，不能构造仅润色任务。');
-      checkFinalPrompt(c, prompt, info);
+      checkFinalPrompt(c, form, prompt, info);
       let sub;
       try { sub = B.extractEnhanceOnly(prompt, enh.nodeId, {objectInfo: info, rerun}); } catch (e) { throw new AppError(CODES.INVALID_ARGUMENT, e.message); }
       assertRunnable([...checkPrompt(sub.prompt, {objectInfo: info}), ...B.checkEnhancerRun(sub.prompt, enh, {contextLength: configRepo.config.gemma?.contextLength, maxReferenceImages: configRepo.config.gemma?.maxReferenceImages})]);
-      return enqueue({kind: 'enhance', workflowId: workflowIdOf(c), inputRevision: c.revision, snapshot: snapshotFor(c, sub.prompt, {references: refsForRun(c.tabId, references).filter(r => sub.prompt[r.nodeId]), meta: {enhance: {outputNode: sub.outputNode, enhancer: enh}, ...formIdentity(c, prompt)}})});
+      return enqueue({kind: 'enhance', workflowId: workflowIdOf(c), inputRevision: c.revision, snapshot: snapshotFor(c, sub.prompt, {references: refsForRun(c.tabId, references).filter(r => sub.prompt[r.nodeId]), meta: {enhance: {outputNode: sub.outputNode, enhancer: enh}, ...formIdentity(c, form, prompt)}})});
     },
     'tasks.enhanceResult': async id => {
       const t = tasks.get(id); if (!t || t.kind !== 'enhance') throw new AppError(CODES.NOT_FOUND, '不是润色任务。');

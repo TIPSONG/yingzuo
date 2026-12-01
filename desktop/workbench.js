@@ -105,22 +105,30 @@ function renderFields(){
   return `<section class="node-fields"><h3>${escapeHtml(node.title||node.type)}</h3><div class="node-path">节点 #${escapeHtml(node.nodeId)} · ${node.path?.length?'子图':'主画布'} · ${escapeHtml(node.type)}</div>${fields}</section>`;
  }).join('')||'<p>当前图没有可直接映射的基础参数，请在节点画布中编辑。</p>';
 }
-$('#templates').addEventListener('click',event=>{const button=event.target.closest('[data-template]');if(button)run(async()=>{await requireConnection();return api.openTemplate(button.dataset.template);},'已打开真实工作流。');});
-$('#tabs').addEventListener('click',event=>{
+function bindEditorAction(element,action){
+ // 保留参数焦点直到 click，避免 mousedown 引发的写回先禁用或重绘目标按钮。
+ element.addEventListener('mousedown',event=>{
+  if(event.button===0&&document.activeElement?.closest('#fields [data-field]'))event.preventDefault();
+ });
+ element.addEventListener('click',event=>{if(!busy)return afterParameterEdit(()=>action(event));});
+}
+bindEditorAction($('#templates'),event=>{const button=event.target.closest('[data-template]');if(button)return run(async()=>{await requireConnection();return api.openTemplate(button.dataset.template);},'已打开真实工作流。');});
+bindEditorAction($('#tabs'),event=>{
  const tab=event.target.closest('[data-tab]'),close=event.target.closest('[data-close]');
- if(tab)run(()=>api.activateTab(tab.dataset.tab),'工作副本已切换。');
- if(close)run(()=>api.closeTab(close.dataset.close),'标签已关闭；副本保留在本机恢复目录。');
+ if(tab)return run(()=>api.activateTab(tab.dataset.tab),'工作副本已切换。');
+ if(close)return run(()=>api.closeTab(close.dataset.close),'标签已关闭；副本保留在本机恢复目录。');
 });
-document.querySelectorAll('[data-mode]').forEach(button=>button.addEventListener('click',()=>run(()=>api.setMode(button.dataset.mode),'编辑模式已切换。')));
-$('#connect').addEventListener('click',()=>run(()=>api.connect(),'真实 ComfyUI 已连接。'));
-$('#save').addEventListener('click',()=>run(()=>api.save(),'当前工作区已保存。',false));
-$('#export').addEventListener('click',()=>run(()=>api.exportWorkflow(),'JSON 副本已导出。',false));
-$('#import').addEventListener('click',()=>run(async()=>{await requireConnection();return api.importWorkflow();},'已导入工作流。'));
-$('#blank').addEventListener('click',()=>run(async()=>{await requireConnection();return api.newBlank();},'已创建零节点工作副本。'));
-$('#duplicate').addEventListener('click',()=>{const from=current.activeId;run(async()=>{const r=await api.duplicateTab();const to=r?.state?.activeId;if(from&&to&&to!==from)await window.yingzuo?.tasks?.copyRefs(from,to);return r;},'已创建独立副本（含参考图选择）。');});
-$('#preview').addEventListener('click',()=>run(()=>api.showPreview(),'当前是 A 测界面，点击“创作工作区”返回真实编辑器。',false));
-$('#editor-home').addEventListener('click',()=>run(()=>api.showEditor(),'已返回桌面创作工作区。'));
-$('#refresh-fields').addEventListener('click',()=>run(()=>api.snapshot(),'已从真实画布读取参数。').then(loadFormPanel));
+document.querySelectorAll('[data-mode]').forEach(button=>bindEditorAction(button,()=>run(()=>api.setMode(button.dataset.mode),'编辑模式已切换。')));
+bindEditorAction($('#connect'),()=>run(()=>api.connect(),'真实 ComfyUI 已连接。'));
+const saveDraft=()=>run(()=>api.save(),'当前工作区已保存。',false);
+bindEditorAction($('#save'),saveDraft);
+bindEditorAction($('#export'),()=>run(()=>api.exportWorkflow(),'JSON 副本已导出。',false));
+bindEditorAction($('#import'),()=>run(async()=>{await requireConnection();return api.importWorkflow();},'已导入工作流。'));
+bindEditorAction($('#blank'),()=>run(async()=>{await requireConnection();return api.newBlank();},'已创建零节点工作副本。'));
+bindEditorAction($('#duplicate'),()=>{const from=current.activeId;return run(async()=>{const r=await api.duplicateTab();const to=r?.state?.activeId;if(from&&to&&to!==from)await window.yingzuo?.tasks?.copyRefs(from,to);return r;},'已创建独立副本（含参考图选择）。');});
+bindEditorAction($('#preview'),()=>run(()=>api.showPreview(),'当前是 A 测界面，点击“创作工作区”返回真实编辑器。',false));
+bindEditorAction($('#editor-home'),()=>run(()=>api.showEditor(),'已返回桌面创作工作区。'));
+bindEditorAction($('#refresh-fields'),()=>run(()=>api.snapshot(),'已从真实画布读取参数。').then(loadFormPanel));
 let fieldWrite = null;
 async function applyField(input){
  const ref=fieldRefs[Number(input.dataset.field)];if(!ref||busy)return;
@@ -149,7 +157,16 @@ async function flushParameterEdit(){
  document.activeElement?.closest('#fields [data-field]')?.blur();
  return fieldWrite ? !!(await fieldWrite) : !busy;
 }
-document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();run(()=>api.save(),'当前工作区已保存。',false);}});
+async function afterParameterEdit(action){
+ if(!fieldWrite&&!document.activeElement?.closest('#fields [data-field]'))return action();
+ const tabId=current.activeId,version=contextVersion;
+ if(await flushParameterEdit()&&current.activeId===tabId&&contextVersion===version&&!window.yzShell?.createOverlayOpen)return action();
+}
+document.addEventListener('keydown',event=>{
+ if(!(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=='s'||event.altKey||event.isComposing||window.yzShell?.createOverlayOpen||!current.activeId)return;
+ event.preventDefault();
+ if(!event.repeat)afterParameterEdit(saveDraft);
+});
 new ResizeObserver(reportBounds).observe($('#editor-portal'));
 api.onStatus(data=>{accept({ok:true,state:data,...(Object.hasOwn(data,'snapshot')?{snapshot:data.snapshot}:{})},false);if(data.error)status(data.error,true);else if(data.message)status(data.message);});
 api.boot().then(result=>{

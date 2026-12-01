@@ -72,8 +72,13 @@ class ComfyHttpClient {
 
 /** 解析 /queue：[number, prompt_id, prompt, extra_data, outputs] */
 function parseQueue(q) {
-  const item = row => ({number: row[0], promptId: row[1], extraData: row[3] ?? {}, requestId: row[3]?.yingzuo?.requestId ?? null, clientId: row[3]?.client_id ?? null});
-  return {running: (q?.queue_running ?? []).map(item), pending: (q?.queue_pending ?? []).map(item)};
+  const invalid = () => new AppError(CODES.CORRUPT_DATA, '后端队列格式无法确认。', {retryable: true});
+  if (!Array.isArray(q?.queue_running) || !Array.isArray(q?.queue_pending)) throw invalid();
+  const item = row => {
+    if (!Array.isArray(row) || typeof row[1] !== 'string' || !row[1].trim()) throw invalid();
+    return {number: row[0], promptId: row[1], extraData: row[3] ?? {}, requestId: row[3]?.yingzuo?.requestId ?? null, clientId: row[3]?.client_id ?? null};
+  };
+  return {running: q.queue_running.map(item), pending: q.queue_pending.map(item)};
 }
 /** history 条目 → 终态与输出 */
 function parseHistoryEntry(entry) {

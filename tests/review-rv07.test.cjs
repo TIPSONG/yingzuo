@@ -14,6 +14,36 @@ function formSetup(t, extra) {
 }
 const count = svc => svc.tasks.list?.().length ?? svc.db.prepare?.('select count(*) n from tasks').get().n;
 
+for (const formFields of [fields, null]) {
+  test(`batch resolves its template once with ${formFields ? 'configured' : 'empty'} fields and rereads it for the next submission`, async t => {
+    const {svc} = formSetup(t);
+    svc.queue.pause();
+    let reads = 0;
+    const template = {versionId: 'v1', fields: formFields};
+    svc.setFormProvider(() => { reads++; return template; });
+    const steps = [12, 15, 18, 20];
+    for (const version of ['v1', 'v2']) {
+      template.versionId = version;
+      reads = 0;
+      const {tasks} = await svc.methods['tasks.runBatch']('tab1', {variations: {steps}});
+      assert.equal(reads, 1);
+      const forms = tasks.map(task => svc.tasks.snapshotOf(task).form);
+      assert.deepEqual(forms.map(form => form.versionId), steps.map(() => version));
+      if (formFields) assert.deepEqual(forms.map(form => form.values[0]), steps);
+      else assert.ok(forms.every(form => Array.isArray(form.fields) && !form.fields.length));
+    }
+  });
+}
+
+test('batch rejects a missing pinned form version before creating tasks', async t => {
+  const {svc, editor} = formSetup(t);
+  const compiled = await editor.commands.compileTab('tab1');
+  editor.commands.compileTab = async () => ({...compiled, templateVersionId: 'missing-version'});
+  svc.setFormProvider(() => null);
+  await assert.rejects(svc.methods['tasks.runBatch']('tab1', {seeds: [1, 2]}), /历史表单版本不可用/);
+  assert.deepEqual(svc.tasks.list(), []);
+});
+
 test('RV07：普通 values 覆盖越过表单范围（20→99）被拒绝，零入队', async t => {
   const {svc, submitted, settle} = formSetup(t);
   await assert.rejects(svc.methods['tasks.run']('tab1', {values: {steps: 99}}), /不能大于 30/);
