@@ -3,6 +3,7 @@
 // 只能卸载本应用登记的实例；不提供“卸载全部模型”。
 const fs = require('node:fs');
 const path = require('node:path');
+const {stripVTControlCharacters} = require('node:util');
 const {run} = require('./process-utils.cjs');
 const {writeJsonAtomic} = require('../core/fs-atomic.cjs');
 const {AppError, CODES} = require('../core/errors.cjs');
@@ -20,6 +21,14 @@ function parseCommands(helpText) {
   }
   return [...commands];
 }
+function cliVersion(result) {
+  if (result.code !== 0) return null;
+  const output = stripVTControlCharacters(`${result.stdout || ''}\n${result.stderr || ''}`);
+  const version = /^\s*(?:(?:lms|LM Studio CLI)(?:\s+version)?[ :]+|version[ :]+)?(v?\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\s*$/im.exec(output);
+  if (version) return version[1];
+  const commit = /^\s*CLI commit:\s*([\da-f]{7,40})\s*$/im.exec(output);
+  return commit ? `构建 ${commit[1]}` : null;
+}
 // 每次应用启动一个会话标识：服务归属不跨应用重启
 const APP_SESSION = require('node:crypto').randomUUID();
 class LmStudioAdapter {
@@ -35,7 +44,12 @@ class LmStudioAdapter {
       if (help.code !== 0) throw new Error(`lms --help 失败：${(help.stderr || help.stdout || '').trim().slice(0, 300)}`);
       const commands = parseCommands(help.stdout + '\n' + help.stderr);
       let version = null;
-      try { const v = await this.runImpl(this.cliPath, ['version'], {timeoutMs: 10000}); version = (v.stdout || v.stderr).trim().split('\n').pop() || null; } catch { /* 部分版本没有 version 子命令 */ }
+      for (const flag of ['--version', 'version']) {
+        try {
+          version = cliVersion(await this.runImpl(this.cliPath, [flag], {timeoutMs: 10000}));
+          if (version) break;
+        } catch { /* 部分版本仅支持其中一种查询方式。 */ }
+      }
       this.caps = {available: true, path: this.cliPath, version, commands, canStartServer: commands.includes('server'), canListLoaded: commands.includes('ps'), canUnload: commands.includes('unload'), canStatus: commands.includes('status')};
       return this.caps;
     } catch (e) { return {available: false, path: this.cliPath, error: e.message}; }

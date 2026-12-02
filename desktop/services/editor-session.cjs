@@ -22,7 +22,7 @@ let workspace, startupError = null;
 try { workspace = Store.readWorkspace(paths.workspace); }
 catch (error) { startupError = error.message; workspace = Store.emptyWorkspace(); }
 let comfyView, previewView, bounds, currentView = 'editor', loadedId = null, connected = false;
-let overlay = false, compilingBackground = false;
+let overlay = false, compilingBackground = false, stoppingComfy = false;
 let connecting = null, lastSnapshot = null, capabilities = null, autosaveQueued = false, quitting = false;
 let editorGeneration = 0, editorCrashed = false, recoveryPending = false, pendingForeignGraph = null, foreignRecoveryPath = null;
 let persistedWorkspace = JSON.stringify(workspace);
@@ -51,7 +51,7 @@ function layout() {
   const rect = Store.validateBounds(bounds,window.getContentSize());
   const hasArea = rect.width > 0 && rect.height > 0;
   comfyView?.setBounds(rect); previewView?.setBounds(rect);
-  comfyView?.setVisible(hasArea && !overlay && !compilingBackground && currentView === 'editor' && (recoveryPending || connected && !!active() && active().mode !== 'parameters'));
+  comfyView?.setVisible(hasArea && !overlay && !compilingBackground && !stoppingComfy && currentView === 'editor' && (recoveryPending || connected && !!active() && active().mode !== 'parameters'));
   previewView?.setVisible(hasArea && !overlay && currentView === 'preview');
 }
 function disconnectEditor() {
@@ -157,6 +157,24 @@ async function capture(tab = active()) {
   return snapshot;
 }
 async function saveCurrent() { await capture(); persist(); return {state:state(),snapshot:currentSnapshot()}; }
+function stopComfy(stopService) {
+  return enqueue(async () => {
+    if (!connected && !recoveryPending) return stopService();
+    // Keep native edits out of the interval between saving the graph and stopping the process.
+    stoppingComfy = true;
+    try {
+      layout();
+      await saveCurrent();
+      const result = await stopService();
+      disconnectEditor();
+      notify({message: 'ComfyUI 已停止，工作流草稿已保存。'});
+      return result;
+    } finally {
+      stoppingComfy = false;
+      layout();
+    }
+  });
+}
 async function connect() {
   if(recoveryPending)await recoverForeignGraph();
   if (connected) return {state:state(),snapshot:currentSnapshot()};
@@ -454,7 +472,7 @@ const commands = {
 };
 return {
   commands,
-  state, notify, enqueue, capture, saveCurrent, persist, layout, active, currentSnapshot, connect, disconnectEditor,
+  state, notify, enqueue, capture, saveCurrent, persist, layout, active, currentSnapshot, connect, disconnectEditor, stopComfy,
   attachWindow(w) { window = w; },
   setGraphPolicy, exportCopy, secureDisk,
   acceptanceView: () => env.acceptance ? comfyView : null,

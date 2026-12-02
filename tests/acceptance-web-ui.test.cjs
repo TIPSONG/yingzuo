@@ -28,7 +28,7 @@ test('paired browser renders the workbench, targets the isolated canvas, and sto
   const graph = {version: 0.4, nodes: [], links: []};
   const tab = {id: 'web-tab', title: '独立工作流', mode: 'graph', revision: 1};
   const state = {tabs: [tab], activeId: tab.id, connected: true, transportConnected: true, currentView: 'editor'};
-  let captures = 0;
+  let captures = 0, serviceStopped = false;
   const inputs = [], imports = [], methods = [];
   const snapshot = {graph, nodes: []}, config = defaults();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-browser-workbench-'));
@@ -58,6 +58,8 @@ test('paired browser renders the workbench, targets the isolated canvas, and sto
       }
       const data = {
         ...shellData(config, 'webui-test-data'),
+        'maintenance.eventsSince': {sequence: serviceStopped ? 1 : 0, events: serviceStopped && args[0] === 0
+          ? [{sequence: 1, type: 'services.comfy', data: {phase: 'stopped'}}] : []},
         'services.status': {comfy: {summary: 'ready', url: 'http://127.0.0.1:8188/'}, lmstudio: {summary: 'offline'}},
         'tasks.preview': {bindings: {references: [{nodeId: '42', value: 'initial.png'}]}}, 'tasks.refs': refs,
         'trash.list': {bytes: 30, items: [{id: 'test-id', kind: 'favorite', origin: '/saved/image.png', bytes: 30, exists: true}]},
@@ -138,6 +140,15 @@ test('paired browser renders the workbench, targets the isolated canvas, and sto
   await page.waitForFunction(() => document.querySelector('#rs-maint')?.textContent.includes('/saved/image.png'));
   assert.match(await page.$eval('#rs-maint', el => el.textContent), /请在桌面版恢复或清理/);
   assert.equal(await page.$('#rs-maint [data-t]'), null);
+  await page.click('#nav [data-page="create"]');
+  await page.click('[data-mode="graph"]');
+  await page.waitForFunction(() => document.querySelector('.web-canvas-stage img')?.naturalWidth === 1100);
+  state.connected = false;
+  state.transportConnected = false;
+  serviceStopped = true;
+  await page.waitForFunction(() => document.querySelector('#connection').textContent === 'ComfyUI 未连接');
+  assert.equal(await page.$eval('#empty', el => el.hidden), false);
+  assert.ok((await page.$eval('#tabs', el => el.textContent)).includes(tab.title));
   assert.deepEqual(errors, []);
 });
 

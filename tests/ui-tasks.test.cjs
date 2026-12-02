@@ -9,9 +9,9 @@ const source = fs.readFileSync(path.join(__dirname, '../desktop/ui/tasks.js'), '
 const tick = () => new Promise(r => setTimeout(r, 5));
 
 function el() { const ls = {}; return {disabled: false, hidden: false, textContent: '', innerHTML: '', addEventListener(n, f) { ls[n] = f; }, fire(n, e = {}) { return ls[n]?.(e); }}; }
-function setup({modalAnswers, form = {fields: null}, enhanceResult = {state: 'succeeded', text: '润色后', original: '原文'}, runImpl, queue = {}} = {}) {
+function setup({modalAnswers, form = {fields: null}, enhanceResult = {state: 'succeeded', text: '润色后', original: '原文'}, runImpl, queue = {}, tasksList = []} = {}) {
   const els = new Map(); const q = s => { if (!els.has(s)) els.set(s, el()); return els.get(s); };
-  const calls = []; let subscriber = null; const tasksList = [];
+  const calls = []; let subscriber = null;
   const ok = data => Promise.resolve({ok: true, data});
   const yz = {
     tasks: {
@@ -36,6 +36,16 @@ function setup({modalAnswers, form = {fields: null}, enhanceResult = {state: 'su
   vm.runInNewContext(`var current = this.current;\n${source}`, ctx);
   return {q, calls, ctx, emit: subscriber, finish: () => { const task = {id: 'e1', state: 'succeeded', timestamps: {createdAt: new Date().toISOString()}}; tasksList.push(task); subscriber({type: 'tasks.changed', resourceId: task.id, data: task}); }};
 }
+
+test('队列行显示提交时的名称；缺少标题时显示工作流和序号，指纹仅作悬停提示', async () => {
+  const row = {kind: 'generate', state: 'succeeded', workflowId: 'fp_3887', timestamps: {createdAt: '2026-12-01T00:00:00.000Z'}};
+  const s = setup({modalAnswers: [], tasksList: [{...row, seq: 2, workflowTitle: '桌面验收-橙子'}, {...row, seq: 1}]});
+  await tick();
+  const html = s.q('#queue-list').innerHTML;
+  assert.match(html, /title="fp_3887">桌面验收-橙子<\/span> <span class="meta">#2/);
+  assert.match(html, />工作流<\/span> <span class="meta">#1/);
+  assert.doesNotMatch(html, />fp_3887/);
+});
 
 test('创作页和队列页显示先前任务占用后端，恢复提交时清除提示', async () => {
   const s = setup({modalAnswers: [], queue: {waiting: 'backend', external: []}});

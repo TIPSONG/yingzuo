@@ -23,7 +23,7 @@ function mk(t, opt = {}) {
     throw new Error('offline');
   };
   const locks = createLocks();
-  const api = createApi({electron: {safeStorage: {isEncryptionAvailable: () => false}, shell: {}, dialog: {}}, app: {getVersion: () => '0'}, layout, dataRoot: {root: d, mode: 'test'}, configRepo: {config: {comfy: {url: 'http://127.0.0.1:8188/', root: ''}, lmstudio: {url: 'http://127.0.0.1:1/v1', cli: ''}}, snapshot: () => ({}), derived: () => ({})}, logger: {info() {}, warn() {}, error() {}, tail: () => []}, events: {emit() {}}, locks, editor: {connected: false, disconnectEditor() {}}, migration: null, getWindow: () => null, fetch: fetchImpl, root: d, comfy, taskService: {hooks, tasks: {byPromptId: id => (state.ours.has(id) ? {id} : null)}}});
+  const api = createApi({electron: {safeStorage: {isEncryptionAvailable: () => false}, shell: {}, dialog: {}}, app: {getVersion: () => '0'}, layout, dataRoot: {root: d, mode: 'test'}, configRepo: {config: {comfy: {url: 'http://127.0.0.1:8188/', root: ''}, lmstudio: {url: 'http://127.0.0.1:1/v1', cli: ''}}, snapshot: () => ({}), derived: () => ({})}, logger: {info() {}, warn() {}, error() {}, tail: () => []}, events: {emit() {}}, locks, editor: {stopComfy: stop => stop()}, migration: null, getWindow: () => null, fetch: fetchImpl, root: d, comfy, taskService: {hooks, tasks: {byPromptId: id => (state.ours.has(id) ? {id} : null)}}});
   return {api, calls, state, leases, locks};
 }
 

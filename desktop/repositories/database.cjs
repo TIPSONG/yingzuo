@@ -56,6 +56,10 @@ const MIGRATIONS = [
     CREATE TABLE template_versions (version_id TEXT PRIMARY KEY, template_id TEXT NOT NULL, parent_id TEXT, graph_ref TEXT NOT NULL, graph_hash TEXT NOT NULL, form_schema_ref TEXT, source TEXT NOT NULL, note TEXT, saved_at TEXT NOT NULL);
     CREATE INDEX template_versions_t ON template_versions(template_id, saved_at);
   `},
+  {version: 2, name: 'task-workflow-title', sql: `
+    ALTER TABLE tasks ADD COLUMN workflow_title TEXT;
+    CREATE INDEX tasks_snapshot ON tasks(snapshot_ref, snapshot_hash);
+  `},
 ];
 
 class Database {

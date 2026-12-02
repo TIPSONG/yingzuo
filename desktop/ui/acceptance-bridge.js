@@ -101,13 +101,14 @@
   window.yingzuoDesktop = Object.freeze(desktop);
 
   const changesWorkspace = new Set(['templates.open', 'templates.saveFromTab', 'templates.saveForm', 'templates.applyFix', 'templates.undoFix', 'tasks.reopenClosed']);
+  async function notifyWorkspace() {
+    const refreshed = await readWorkspace();
+    if (refreshed.ok) for (const listener of statusListeners) listener({...refreshed.state, snapshot: refreshed.snapshot ?? null});
+  }
   async function business(method, args) {
     if (method === 'tasks.pickReference') return pickReference();
     const result = await invoke('api', method, args);
-    if (result.ok && changesWorkspace.has(method)) {
-      const refreshed = await readWorkspace();
-      if (refreshed.ok) for (const listener of statusListeners) listener({...refreshed.state, snapshot: refreshed.snapshot ?? null});
-    }
+    if (result.ok && changesWorkspace.has(method)) await notifyWorkspace();
     return result;
   }
   let sequence = null, pollTimer;
@@ -122,9 +123,11 @@
       const result = await business('maintenance.eventsSince', [sequence]);
       if (!result.ok) return;
       if (result.data.resync) {
+        await notifyWorkspace();
         q('#queue-refresh').click();
         if (window.yzShell?.page === 'home') q('#home-refresh').click();
       } else {
+        if (result.data.events.some(event => event.type === 'services.comfy' && event.data.phase === 'stopped')) await notifyWorkspace();
         for (const event of result.data.events) for (const listener of listeners) listener(event);
       }
       sequence = result.data.sequence;

@@ -80,8 +80,9 @@ function lmCard(l) {
   if (!l) return '';
   const kind = l.summary === 'api-ready' ? 'ok' : l.summary === 'app-only' ? 'warn' : 'bad';
   const label = {'api-ready': 'API 已就绪', 'app-only': '已安装，API 未启动', offline: '未运行', 'config-error': '配置错误'}[l.summary] || l.summary;
-  const loaded = Array.isArray(l.loaded) ? (l.loaded.length ? l.loaded.map(m => `${m.identifier}${m.owned ? '（本应用）' : ''}`).join('；') : '无') : l.loaded?.error ?? '需要 lms CLI';
-  const rows = [['应用 / CLI', l.app?.ok ? `已找到 ${l.app.version ?? ''}` : l.app?.error], ['API', l.api?.ok ? `${l.url} 可用` : l.api?.error], ['可用模型', l.models ? `${l.models.length} 个` : '—'], ['Gemma', l.gemma?.found ? l.gemma.id : l.gemma?.reason], ['已加载实例', loaded], ['服务归属', l.serverOwnership === 'owned' ? '本应用启动' : l.serverOwnership === 'external' ? '外部' : '—']];
+  const loaded = Array.isArray(l.loaded) ? (l.loaded.length ? l.loaded.map(m => `${m.identifier}${m.owned ? '（本应用）' : ''}`).join('；') : '无') : l.loaded?.error ?? 'API 未就绪';
+  const cliLabel = l.app?.version ? `已找到（${l.app.version}）` : '已找到';
+  const rows = [['应用 / CLI', l.app?.ok ? cliLabel : l.app?.error], ['API', l.api?.ok ? `${l.url} 可用` : l.api?.error], ['可用模型', l.models ? `${l.models.length} 个` : '—'], ['Gemma', l.gemma?.found ? l.gemma.id : l.gemma?.reason], ['已加载实例', loaded], ['服务归属', l.serverOwnership === 'owned' ? '本应用启动' : l.serverOwnership === 'external' ? '外部' : '—']];
   return `<div class="card"><h3>LM Studio ${badge(label, kind)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions">
     ${!l.api?.ok && l.app?.ok ? '<button data-svc="startLmServer">启动 API 服务</button>' : ''}
     ${!l.app?.ok ? '<span class="muted">未找到 lms CLI：请手动打开 LM Studio 并在 Developer 页面启动 Server，或在设置中填写 CLI 路径。</span>' : ''}

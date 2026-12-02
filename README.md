@@ -8,9 +8,9 @@
 在同一张工作流上切换节点画布和参数表单，排队出图，再回到作品里找原图、看提示词。</p>
 
 <p align="center">
-  <strong><a href="https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/Yingzuo-Setup-0.1.0-alpha.2-x64.exe">下载安装版</a></strong> &nbsp;·&nbsp;
-  <a href="https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/Yingzuo-Portable-0.1.0-alpha.2-x64.exe">下载便携版</a> &nbsp;·&nbsp;
-  <a href="https://github.com/TIPSONG/yingzuo/releases/tag/v0.1.0-alpha.2">更新说明</a>
+  <strong><a href="https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.3/Yingzuo-Setup-0.1.0-alpha.3-x64.exe">下载安装版</a></strong> &nbsp;·&nbsp;
+  <a href="https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.3/Yingzuo-Portable-0.1.0-alpha.3-x64.exe">下载便携版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/TIPSONG/yingzuo/releases/tag/v0.1.0-alpha.3">Alpha 3 更新说明</a>
 </p>
 
 <picture>
@@ -32,7 +32,7 @@
 <summary>便携数据、文件校验与托盘</summary>
 
 - 想把数据随便携版一起带走，在 exe 同目录创建空文件 `portable.flag`，再启动。映作会使用旁边的 `data/`。[其他数据位置](./docs/使用与开发.md#数据与配置)
-- 下载后可用 PowerShell 的 `Get-FileHash` 核对 SHA-256。[下载校验清单](https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt)
+- 下载后可用 PowerShell 的 `Get-FileHash` 核对 SHA-256。[下载校验清单](https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.3/SHA256SUMS.txt)
 - 关闭主窗口默认缩到托盘。要退出工作台或停止它管理的绘图服务，请使用托盘菜单。
 
 </details>
@@ -57,7 +57,11 @@
 
 <a name="修复与验证"></a>
 
-## 本轮修复与验证
+## Alpha 3 更新
+
+任务队列现在显示提交时的工作流名称。首页查看 LM Studio 状态时只查询已运行的本机服务；点击「停止 ComfyUI」会先保存画布，成功后侧栏会显示已断开。
+
+### Alpha 2 验证记录
 
 Alpha 2 修复了队列取消时丢失结果、断点续传误报完成、模板切源时导入同名工作流等问题。资源管理现在能区分不同目录里的同名模型，备份也能找回自定义目录里的收藏图片。[完整更新记录](https://github.com/TIPSONG/yingzuo/releases/tag/v0.1.0-alpha.2)
 

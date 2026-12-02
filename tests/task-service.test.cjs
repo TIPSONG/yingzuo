@@ -70,7 +70,28 @@ test('Q10：批量展开为同组任务并按顺序提交', async t => {
   const r = await svc.methods['tasks.runBatch']('tab1', {prompts: ['a', 'b'], count: 2, seedStart: 10});
   await settle();
   assert.equal(r.tasks.length, 4);
+  assert.ok(r.tasks.every(task => task.workflowTitle === 'T'));
   assert.deepEqual(submitted.map(s => [s.prompt[3].inputs.prompt, s.prompt[7].inputs.seed]), [['a', 10], ['a', 11], ['b', 10], ['b', 11]]);
+});
+test('画布及 MCP 共用提交时的快照标题；改名后重试原任务仍保留原指纹、标题和版本', async t => {
+  const {svc, editor} = setup(t);
+  await svc.methods['tasks.pause']();
+  const compile = editor.commands.compileTab;
+  let title = '桌面验收-橙子';
+  editor.commands.compileTab = async id => ({...await compile(id), title});
+  const task = await svc.methods['tasks.run']('tab1');
+  title = '下一张图';
+  const compiled = await svc.compile('tab1');
+  const mcp = svc.submissions.enqueueCompiled(compiled, compiled.apiPrompt);
+  await svc.methods['tasks.cancel'](task.id);
+  const retry = await svc.methods['tasks.retry'](task.id);
+  const list = (await svc.methods['tasks.list']()).tasks;
+  assert.deepEqual(list.map(t => t.workflowTitle), ['桌面验收-橙子', '下一张图', '桌面验收-橙子']);
+  assert.equal(task.workflowId, mcp.workflowId);
+  assert.match(task.workflowId, /^fp_/);
+  assert.equal(retry.retryOf, task.id);
+  assert.equal(retry.snapshotHash, task.snapshotHash);
+  assert.equal(retry.inputRevision, task.inputRevision);
 });
 test('S07：退出钩子——暂停后不再提交，等待空闲立即返回', async t => {
   const {svc, submitted, settle} = setup(t);

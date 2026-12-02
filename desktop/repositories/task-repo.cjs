@@ -29,9 +29,10 @@ class SnapshotStore {
   }
 }
 const parse = (v, fallback) => { if (v == null) return fallback; try { return JSON.parse(v); } catch { return fallback; } };
+const snapshotTitle = snapshot => typeof snapshot?.title === 'string' ? snapshot.title.trim() || null : null;
 function rowToTask(r) {
   if (!r) return null;
-  return {id: r.id, kind: r.kind, state: r.state, workflowId: r.workflow_id, snapshotRef: r.snapshot_ref, snapshotHash: r.snapshot_hash, inputRevision: r.input_revision, requestId: r.request_id, comfyPromptId: r.comfy_prompt_id, clientId: r.client_id, groupId: r.group_id, retryOf: r.retry_of, seq: r.seq, outputs: parse(r.outputs, []), error: parse(r.error, null), progress: parse(r.progress, null), external: !!r.external, timestamps: {createdAt: r.created_at, updatedAt: r.updated_at, submittedAt: r.submitted_at, finishedAt: r.finished_at}};
+  return {id: r.id, kind: r.kind, state: r.state, workflowId: r.workflow_id, workflowTitle: r.workflow_title ?? null, snapshotRef: r.snapshot_ref, snapshotHash: r.snapshot_hash, inputRevision: r.input_revision, requestId: r.request_id, comfyPromptId: r.comfy_prompt_id, clientId: r.client_id, groupId: r.group_id, retryOf: r.retry_of, seq: r.seq, outputs: parse(r.outputs, []), error: parse(r.error, null), progress: parse(r.progress, null), external: !!r.external, timestamps: {createdAt: r.created_at, updatedAt: r.updated_at, submittedAt: r.submitted_at, finishedAt: r.finished_at}};
 }
 class TaskRepository {
   constructor(db, snapshots, {now = () => new Date().toISOString(), events} = {}) { this.db = db; this.snapshots = snapshots; this.now = now; this.events = events; }
@@ -39,10 +40,12 @@ class TaskRepository {
   create({kind = 'generate', workflowId, snapshot, inputRevision = 0, clientId, groupId = null, retryOf = null, state = 'queued'}) {
     if (this.secure) snapshot = this.secure(snapshot); // RV03：任何来源（含重试旧快照）落盘前都经统一敏感字段政策
     const {ref, hash} = this.snapshots.put(snapshot);
+    // 队列轮询只读取摘要，不用反复打开整份图快照。
+    const title = snapshotTitle(snapshot);
     const id = crypto.randomUUID(), requestId = crypto.randomUUID(), at = this.now();
     this.db.transaction(() => {
       const seq = (this.db.get('SELECT coalesce(max(seq),0)+1 AS s FROM tasks').s);
-      this.db.run(`INSERT INTO tasks(id,kind,state,workflow_id,snapshot_ref,snapshot_hash,input_revision,request_id,client_id,group_id,retry_of,seq,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, kind, state, workflowId, ref, hash, inputRevision, requestId, clientId, groupId, retryOf, seq, at, at);
+      this.db.run(`INSERT INTO tasks(id,kind,state,workflow_id,workflow_title,snapshot_ref,snapshot_hash,input_revision,request_id,client_id,group_id,retry_of,seq,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, kind, state, workflowId, title, ref, hash, inputRevision, requestId, clientId, groupId, retryOf, seq, at, at);
       this.db.run('INSERT INTO task_events(task_id,from_state,to_state,reason,at) VALUES(?,?,?,?,?)', id, null, state, retryOf ? `重试自 ${retryOf}` : '创建', at);
     });
     const task = this.get(id);
@@ -105,4 +108,4 @@ class TaskRepository {
     return this.create({kind: t.kind, workflowId: t.workflowId, snapshot, inputRevision: t.inputRevision, clientId: t.clientId, groupId: t.groupId, retryOf: t.id});
   }
 }
-module.exports = {TaskRepository, SnapshotStore, rowToTask};
+module.exports = {TaskRepository, SnapshotStore, rowToTask, snapshotTitle};

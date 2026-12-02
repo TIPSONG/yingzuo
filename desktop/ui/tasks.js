@@ -190,7 +190,7 @@ function renderQueue() {
     ].join('');
     const outs = (t.outputs ?? []).filter(o => o.kind === 'image').length;
     return `<div class="task"><span class="badge ${t.state === 'succeeded' ? 'ok' : t.state === 'failed' || t.state === 'unknown' ? 'bad' : 'warn'}">${STATE[t.state] ?? t.state}</span>
-      <div><div>${t.kind === 'enhance' ? '润色 · ' : ''}${esc(t.workflowId)} <span class="meta">#${t.seq} · ${esc(new Date(t.timestamps.createdAt).toLocaleString())}${t.retryOf ? ' · 重试' : ''}${t.groupId ? ' · 批量' : ''}${outs ? ` · ${outs} 张图` : ''}</span></div>${prog}${t.state === 'unknown' ? '<div class="err">提交后与 ComfyUI 失去联系，无法确认是否已执行。不会自动重发；可重新核对或放弃。</div>' : ''}<div class="err">${esc(describeError(t))}</div></div>
+      <div><div><span title="${esc(t.workflowId)}">${t.kind === 'enhance' ? '润色 · ' : ''}${esc(t.workflowTitle || '工作流')}</span> <span class="meta">#${t.seq} · ${esc(new Date(t.timestamps.createdAt).toLocaleString())}${t.retryOf ? ' · 重试' : ''}${t.groupId ? ' · 批量' : ''}${outs ? ` · ${outs} 张图` : ''}</span></div>${prog}${t.state === 'unknown' ? '<div class="err">提交后与 ComfyUI 失去联系，无法确认是否已执行。不会自动重发；可重新核对或放弃。</div>' : ''}<div class="err">${esc(describeError(t))}</div></div>
       <div class="actions">${btns}</div></div>`;
   }).join('') : '<div class="empty-state"><h3>还没有任务</h3><p>在创作页打开工作流并点击「运行」后，任务会出现在这里。</p></div>';
 }
