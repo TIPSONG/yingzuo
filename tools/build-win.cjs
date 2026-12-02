@@ -12,8 +12,8 @@ if (process.platform !== 'win32' && !process.argv.includes('--manifest-only')) {
   process.exit(2);
 }
 if (!process.argv.includes('--manifest-only')) {
-  const bin = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder');
-  const r = spawnSync(bin, ['--win', 'nsis', 'portable', '--x64', '--publish', 'never'], {cwd: root, stdio: 'inherit', shell: process.platform === 'win32'});
+  const cli = require.resolve('electron-builder/cli.js');
+  const r = spawnSync(process.execPath, [cli, '--win', 'nsis', 'portable', '--x64', '--publish', 'never'], {cwd: root, stdio: 'inherit', shell: false});
   if (r.status !== 0) { console.error(`electron-builder 失败（退出码 ${r.status}）。`); process.exit(r.status || 1); }
 }
 const dist = path.join(root, 'dist');

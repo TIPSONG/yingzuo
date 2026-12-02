@@ -4,10 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {spawnSync} = require('node:child_process');
 const {artifactNames, writeManifest, verifyBundle, stageBundle} = require('../tools/release-assets.cjs');
 
-function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-release-'));
+function fixture(t, prefix = 'yz-release-') {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const dist = path.join(root, 'dist'); fs.mkdirSync(dist);
   const pkg = {version: '0.1.0-alpha.1', build: {productName: '映作'}, devDependencies: {electron: '44.4.3'}};
@@ -22,6 +23,26 @@ function fixture(t) {
   fs.writeFileSync(path.join(dist, 'init-result.json'), JSON.stringify({ok: true}));
   return {root, dist, pkg, names, manifest, smoke, output: path.join(root, 'release')};
 }
+
+test('Windows build runs the builder with unchanged arguments under a spaced project path', {skip: process.platform !== 'win32'}, t => {
+  const {root, dist, pkg} = fixture(t, '映作 构建 ');
+  const toolsDir = path.join(root, 'tools');
+  const builder = path.join(root, 'node_modules', 'electron-builder');
+  const bin = path.join(root, 'node_modules', '.bin');
+  for (const dir of [toolsDir, bin, builder]) fs.mkdirSync(dir, {recursive: true});
+  for (const name of ['build-win.cjs', 'release-assets.cjs']) {
+    fs.copyFileSync(path.join(__dirname, '..', 'tools', name), path.join(toolsDir, name));
+  }
+  fs.copyFileSync(path.join(__dirname, '..', 'node_modules', '.bin', 'electron-builder.cmd'), path.join(bin, 'electron-builder.cmd'));
+  fs.writeFileSync(path.join(builder, 'cli.js'), "console.log(JSON.stringify({cwd: process.cwd(), args: process.argv.slice(2)}))");
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(pkg));
+  fs.unlinkSync(path.join(dist, 'artifacts.json'));
+
+  const run = spawnSync(process.execPath, [path.join(toolsDir, 'build-win.cjs')], {encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout.split(/\r?\n/)[0]), {cwd: root, args: ['--win', 'nsis', 'portable', '--x64', '--publish', 'never']});
+  assert.equal(verifyBundle(dist).version, pkg.version);
+});
 
 test('release staging includes NSIS blockmap and verifies the exact payload', t => {
   const f = fixture(t);

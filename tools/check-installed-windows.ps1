@@ -10,8 +10,8 @@ New-Item -Path $testDir -ItemType Directory | Out-Null
 $baseline = Join-Path $testDir 'previous.exe'
 $installer = (Get-ChildItem dist -Filter 'Yingzuo-Setup-*.exe' -File).FullName
 $portable = (Get-ChildItem dist -Filter 'Yingzuo-Portable-*.exe' -File).FullName
-Invoke-WebRequest 'https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.2/Yingzuo-Setup-0.1.0-alpha.2-x64.exe' -OutFile $baseline
-if ((Get-FileHash $baseline).Hash -ne '2436fe4ca62e79ca6f5286cb992c98a3579dabcb2538d397d945883442e2dd60') { throw 'Previous installer hash mismatch.' }
+Invoke-WebRequest 'https://github.com/TIPSONG/yingzuo/releases/download/v0.1.0-alpha.3/Yingzuo-Setup-0.1.0-alpha.3-x64.exe' -OutFile $baseline
+if ((Get-FileHash $baseline).Hash -ne 'ab10897ab756f99d2fa372f2d03b6f0be0e53a1a182fa023518bb06168848453') { throw 'Previous installer hash mismatch.' }
 
 function Run-Checked($executable, $arguments) {
   $options = @{FilePath=$executable; WindowStyle='Hidden'; PassThru=$true; Wait=$true}
