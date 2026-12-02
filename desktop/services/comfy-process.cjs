@@ -48,6 +48,7 @@ class ComfyProcessManager {
     }
     if (first.summary === 'port-occupied') throw new AppError(CODES.SERVICE_IDENTITY, first.identity?.error || '端口被其他程序占用。', {details: first});
     if (this.starting) return this.starting;
+    if (first.summary !== 'offline') throw new AppError(CODES.SERVICE_UNAVAILABLE, first.identity?.error || first.port?.error || '无法确认 ComfyUI 端口状态。', {details: first});
     this.starting = this._start(config, {token, onProgress}).finally(() => { this.starting = null; });
     return this.starting;
   }

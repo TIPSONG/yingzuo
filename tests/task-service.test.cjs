@@ -328,6 +328,15 @@ test('T01：模板缩略图——任务首个输出自动生成（worker 内 sha
   const first = ts.repo.get(tpl.id).thumbnail;
   assert.equal(await ts.autoThumbnail(tpl.id, img), null, '已有缩略图不覆盖');
   assert.equal(ts.repo.get(tpl.id).thumbnail, first);
+  let occupied;
+  const collision = {run(kind, args) {
+    occupied = args.tmp; fs.writeFileSync(occupied, 'another writer');
+    return pool.run(kind, args);
+  }};
+  const other = createTemplateService({db, layout, editor, dialog: {}, getWindow: () => null, pool: collision});
+  const next = other.repo.create({name: '另一模板', graph: {nodes: []}, source: 'test'});
+  await assert.rejects(other.autoThumbnail(next.id, img), {code: 'EEXIST'});
+  assert.equal(fs.readFileSync(occupied, 'utf8'), 'another writer');
 });
 
 /* ---------- C06：表单版本、约束与任务身份 ---------- */

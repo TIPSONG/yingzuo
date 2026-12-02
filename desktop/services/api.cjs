@@ -45,7 +45,7 @@ function createApi(ctx) {
       for (const instance of lmProbe.loaded) instance.owned = owned.has(instance.identifier);
     }
     lmProbe.serverOwnership = lmProbe.api?.ok ? (lmOwned ? 'owned' : 'external') : null;
-    const label = {ready: '已就绪', degraded: '已连接（WebSocket 异常）', offline: '未运行', 'port-occupied': '端口被占用', 'config-error': '配置错误', 'api-ready': 'API 已就绪', 'app-only': '已安装，API 未启动'};
+    const label = {ready: '已就绪', degraded: '已连接（WebSocket 异常）', offline: '未运行', unknown: '状态未确认', 'port-occupied': '端口被占用', 'config-error': '配置错误', 'api-ready': 'API 已就绪', 'app-only': '已安装，API 未启动'};
     lastStatus = {comfy: comfyProbe, lmstudio: lmProbe, summary: {comfy: label[comfyProbe.summary] ?? comfyProbe.summary, lmstudio: label[lmProbe.summary] ?? lmProbe.summary}};
     events.emit('services.status', null, lastStatus);
     return lastStatus;

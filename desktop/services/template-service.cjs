@@ -2,6 +2,8 @@
 // T01–T04：templates.* 接口。
 const fs = require('node:fs');
 const path = require('node:path');
+const {randomUUID} = require('node:crypto');
+const {identityFromStat, sameIdentity} = require('../core/publish-new-file.cjs');
 const {AppError, CODES} = require('../core/errors.cjs');
 const {TemplateRepository} = require('../repositories/template-repo.cjs');
 const ImportPipeline = require('../../shared/import-pipeline.cjs');
@@ -120,9 +122,16 @@ function createTemplateService({db, layout, editor, taskService, dialog, getWind
   async function thumbnailFromImage(id, file) {
     if (!repo.get(id)) throw new AppError(CODES.NOT_FOUND, '模板不存在。');
     if (!pool) throw new AppError(CODES.UNSUPPORTED, '缩略图组件不可用。');
-    const tmp = path.join(layout.templates, `thumb-${process.pid}-${Date.now()}.tmp.png`);
-    try { await pool.run('thumbnail', {src: file, tmp, size: 256, format: 'png'}); return repo.setThumbnail(id, fs.readFileSync(tmp)); }
-    finally { fs.rmSync(tmp, {force: true}); }
+    const tmp = path.join(layout.templates, `thumb-${randomUUID()}.tmp.png`);
+    const args = {src: file, tmp, size: 256, format: 'png'};
+    const output = await pool.run('thumbnail', args);
+    try {
+      const fd = fs.openSync(tmp, 'r');
+      try {
+        if (!sameIdentity(args.tmpIdentity, identityFromStat(fs.fstatSync(fd, {bigint: true})))) throw new AppError(CODES.CONFLICT, '缩略图临时文件已改变。');
+        return repo.setThumbnail(id, fs.readFileSync(fd));
+      } finally { fs.closeSync(fd); }
+    } finally { output.release(); }
   }
   /** 任务成功后：来自模板且模板还没有缩略图时，用第一张输出图生成。 */
   async function autoThumbnail(templateId, file) {

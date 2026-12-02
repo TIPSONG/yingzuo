@@ -4,7 +4,7 @@
 const desk = window.yingzuoDesktop, yz = window.yingzuo;
 const q = s => document.querySelector(s), qa = s => [...document.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-let page = 'home', startOpen = false, modalCount = 0, settings = null, lastSequence = 0, servicesBusy = false;
+let page = 'home', startOpen = false, modalCount = 0, settings = null, lastSequence = 0, statusRequest = null;
 function toast(message, error = false) { const t = q('#toast'); t.textContent = message; t.classList.toggle('error', error); t.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, error ? 9000 : 4000); }
 async function call(promise, okMessage) {
   const r = await promise;
@@ -58,8 +58,8 @@ q('#templates').addEventListener('click', e => { if (e.target.closest('[data-tem
 const badge = (text, kind) => `<span class="badge ${kind}">${esc(text)}</span>`;
 function comfyCard(c, detailed) {
   if (!c) return '';
-  const kind = c.summary === 'ready' ? 'ok' : c.summary === 'degraded' || c.summary === 'port-occupied' ? 'warn' : 'bad';
-  const label = {ready: '已就绪', degraded: 'WebSocket 异常', offline: '未运行', 'port-occupied': '端口被占用', 'config-error': '配置错误'}[c.summary] || c.summary;
+  const kind = c.summary === 'ready' ? 'ok' : ['degraded', 'port-occupied', 'unknown'].includes(c.summary) ? 'warn' : 'bad';
+  const label = {ready: '已就绪', degraded: 'WebSocket 异常', offline: '未运行', unknown: '状态未确认', 'port-occupied': '端口被占用', 'config-error': '配置错误'}[c.summary] || c.summary;
   const rows = [
     ['地址', c.url], ['端口', c.port ? (c.port.reachable ? '可连接' : c.port.error) : '—'],
     ['身份', c.identity ? (c.identity.ok ? `ComfyUI ${c.identity.comfyuiVersion ?? '版本未知'}` : c.identity.error) : '—'],
@@ -71,7 +71,7 @@ function comfyCard(c, detailed) {
   if (c.error) rows.push(['错误', c.error]);
   const running = c.summary === 'ready' || c.summary === 'degraded';
   return `<div class="card"><h3>ComfyUI ${badge(label, kind)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions">
-    ${running ? '' : '<button data-svc="startComfy">启动 ComfyUI</button>'}
+    ${c.summary === 'offline' ? '<button data-svc="startComfy">启动 ComfyUI</button>' : ''}
     ${running ? '<button data-svc="connect">连接编辑器</button>' : ''}
     ${running ? '<button data-svc="freeComfyMemory">释放显存</button>' : ''}
     ${c.ownership === 'owned' ? '<button data-svc="stopComfy">停止（本应用启动的实例）</button>' : ''}</div></div>`;
@@ -92,13 +92,22 @@ function renderServices(s) {
   q('#service-cards').innerHTML = comfyCard(s.comfy) + lmCard(s.lmstudio);
   if (page === 'services') q('#service-detail').innerHTML = comfyCard(s.comfy, true) + lmCard(s.lmstudio);
 }
-async function refreshStatus() {
-  if (servicesBusy) return; servicesBusy = true;
-  try { renderServices(await call(yz.services.status())); } catch (e) { swallow(e); } finally { servicesBusy = false; }
+function refreshStatus() {
+  if (!statusRequest) statusRequest = call(yz.services.status()).then(state => {
+    renderServices(state);
+    return state;
+  }).catch(swallow).finally(() => { statusRequest = null; });
+  return statusRequest;
+}
+async function refreshAfterStop() {
+  if (statusRequest) await statusRequest;
+  const status = await refreshStatus();
+  if (status?.comfy?.summary === 'unknown') setTimeout(refreshStatus, 1000);
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-svc]'); if (!b) return;
   const op = b.dataset.svc; b.disabled = true;
+  let stopped = false;
   try {
     if (op === 'connect') { await run(() => desk.connect(), '真实 ComfyUI 已连接。'); showPage('create'); return; }
     if (op === 'stopComfy' && !(await confirmModal('停止 ComfyUI', '只会停止由映作启动且已重新核实的实例。未保存的画布会先保存。'))) return;
@@ -113,8 +122,9 @@ document.addEventListener('click', async e => {
       await call(yz.services.freeComfyMemory({confirmExternal: true}), '已请求释放显存。'); return;
     }
     await call(yz.services[op](), {startComfy: d => d.started ? 'ComfyUI 已启动并就绪。' : '已有 ComfyUI 服务在运行，直接使用。', stopComfy: '已停止本应用启动的 ComfyUI。', freeComfyMemory: '已请求释放显存。', startLmServer: d => d.started ? 'LM Studio API 已启动。' : 'LM Studio API 原本就在运行。', stopLmServer: '已停止 LM Studio API。'}[op]);
+    stopped = op === 'stopComfy';
   } catch (err) { swallow(err); }
-  finally { b.disabled = false; refreshStatus(); }
+  finally { b.disabled = false; if (stopped) refreshAfterStop(); else refreshStatus(); }
 });
 
 /* ---------- 首页 ---------- */

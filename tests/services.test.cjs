@@ -19,7 +19,7 @@ function server(t, handler) {
 }
 
 test('ComfyUI 探测：端口未监听 / 端口被其他程序占用 / 真实身份', async t => {
-  const closed = await probeComfy('http://127.0.0.1:1/', {portCheck: async () => ({reachable: false, error: '端口未监听（服务未运行）'})});
+  const closed = await probeComfy('http://127.0.0.1:1/', {portCheck: async () => ({reachable: false, code: 'ECONNREFUSED', error: '端口未监听（服务未运行）'})});
   assert.equal(closed.summary, 'offline');
   const other = await server(t, (req, res) => { res.writeHead(200, {'content-type': 'text/html'}); res.end('<html>nginx</html>'); });
   const occupied = await probeComfy(other, {WebSocketImpl: null});
@@ -29,6 +29,29 @@ test('ComfyUI 探测：端口未监听 / 端口被其他程序占用 / 真实身
   assert.equal(ok.summary, 'ready'); assert.equal(ok.identity.comfyuiVersion, '0.37.0');
   const noWs = await probeComfy(comfy, {WebSocketImpl: class { constructor() { setTimeout(() => this.onerror({message: 'refused'}), 5); } close() {} }});
   assert.equal(noWs.summary, 'degraded');
+});
+test('a failed HTTP identity check verifies the current port before classifying a stopping or unresponsive service', async () => {
+  const reachable = {reachable: true}, refused = {reachable: false, code: 'ECONNREFUSED'};
+  const timedOut = {reachable: false, code: 'TIMEOUT', error: 'timeout'};
+  const url = 'http://127.0.0.1:1/';
+  async function failedProbe(ports, expected) {
+    const checks = [...ports];
+    const result = await probeComfy(url, {
+      portCheck: async () => { assert.ok(checks.length); return checks.shift(); },
+      fetchImpl: async () => { throw new TypeError('fetch failed'); },
+    });
+    assert.deepEqual(checks, []);
+    assert.equal(result.summary, expected);
+    assert.deepEqual(result.port, ports.at(-1));
+    return result;
+  }
+  assert.equal((await failedProbe([reachable, refused], 'offline')).identity, null);
+  assert.match((await failedProbe([reachable, reachable], 'unknown')).identity.error, /未响应/);
+  await failedProbe([reachable, timedOut], 'unknown');
+  await failedProbe([timedOut], 'unknown');
+  const errorResponse = await probeComfy(url, {portCheck: async () => reachable, fetchImpl: async () => new Response(null, {status: 503})});
+  assert.equal(errorResponse.summary, 'unknown');
+  assert.match(errorResponse.identity.error, /503/);
 });
 test('LM Studio 探测：API 与模型清单分开，Gemma 动态核对', async t => {
   const lm = await server(t, (req, res) => { res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify({data: [{id: 'hauhaucs/gemma-4-12b-q4_k_m'}]})); });
@@ -104,11 +127,13 @@ test('按需启动：已有服务视为 external；端口被占用报错；启�
   assert.equal((await ext.m.ensureRunning(config)).ownership, 'external');
   const occ = manager(t, {probe: async () => ({summary: 'port-occupied', identity: {error: '被占用'}})});
   await assert.rejects(occ.m.ensureRunning(config), e => e.code === 'SERVICE_IDENTITY');
+  const unknown = manager(t, {probe: async () => ({summary: 'unknown', identity: {error: '端口可连接，ComfyUI 未响应'}})});
+  await assert.rejects(unknown.m.ensureRunning(config), e => e.code === 'SERVICE_UNAVAILABLE');
   // 构造一个真实的 python 与 main.py 路径
   let probes = 0;
   const {EventEmitter} = require('node:events');
   const spawned = [];
-  const st = manager(t, {probe: async () => (++probes >= 3 ? {summary: 'ready'} : {summary: 'offline'}), spawnImpl: (exe, args, opts) => { spawned.push({exe, args, opts}); const c = new EventEmitter(); c.pid = 777; return c; }});
+  const st = manager(t, {probe: async () => ({summary: ['offline', 'unknown', 'ready'][probes++]}), spawnImpl: (exe, args, opts) => { spawned.push({exe, args, opts}); const c = new EventEmitter(); c.pid = 777; return c; }});
   const root = path.join(st.d, 'Comfy'); fs.mkdirSync(root); fs.writeFileSync(path.join(root, 'main.py'), ''); fs.writeFileSync(path.join(st.d, 'python'), '');
   config.comfy.root = root; config.comfy.python = path.join(st.d, 'python'); config.comfy.extraArgs = ['--lowvram', '--port=9999', '; rm -rf /'];
   st.ids.set(777, {pid: 777, executable: config.comfy.python, startTime: 'ticks:1'});
