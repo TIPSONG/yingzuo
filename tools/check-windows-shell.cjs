@@ -59,8 +59,10 @@ async function checkDesktopLauncher(appRoot, test, env) {
 
 async function launch() {
   if (process.platform !== 'win32') throw new Error('Requires Windows.');
-  const test = fs.mkdtempSync(path.join(os.tmpdir(), 'yingzuo-shell-'));
-  const appRoot = path.join(test, '映作 app');
+  const temp = fs.realpathSync.native(process.env.RUNNER_TEMP || os.tmpdir());
+  const test = fs.mkdtempSync(path.join(temp, 'yingzuo-shell-'));
+  const appRoot = path.join(test, 'app');
+  const launcherRoot = path.join(test, '映作 app');
   try {
     // The developer entry derives its singleton profile from its source directory.
     // Keep even that profile separate from a normal desktop checkout.
@@ -70,15 +72,19 @@ async function launch() {
       if (name === 'package.json' || name.endsWith('.js')) fs.copyFileSync(path.join(repo, name), path.join(appRoot, name));
     }
     fs.symlinkSync(path.join(repo, 'node_modules'), path.join(appRoot, 'node_modules'), 'junction');
-    const env = {...process.env, YZ_SHELL_TEST_ROOT: test, YINGZUO_DATA_ROOT: path.join(test, 'data')};
+    const entry = fs.realpathSync.native(path.join(appRoot, 'desktop', 'entry.cjs'));
+    const env = {...process.env, YZ_SHELL_TEST_ROOT: test, YZ_SHELL_TEST_ENTRY: entry, YINGZUO_DATA_ROOT: path.join(test, 'data')};
     delete env.ELECTRON_RUN_AS_NODE;
     await childExit(require('electron'), [__filename], {env}, 150000);
     const checks = JSON.parse(fs.readFileSync(path.join(test, 'result.json'), 'utf8'));
     assert.deepEqual(checks, ['dialog-cancel', 'dialog-select', 'hide', 'show', 'quit']);
     console.log('Windows shell checks passed: ' + checks.join(', '));
-    await checkDesktopLauncher(appRoot, test, env);
+    // Exercise the actual command launched from a Unicode path with a space.
+    fs.symlinkSync(appRoot, launcherRoot, 'junction');
+    await checkDesktopLauncher(launcherRoot, test, env);
   } finally {
     // Remove the junction itself before any recursive cleanup.
+    if (fs.existsSync(launcherRoot)) fs.unlinkSync(launcherRoot);
     const modules = path.join(appRoot, 'node_modules');
     if (fs.existsSync(modules)) fs.unlinkSync(modules);
     fs.rmSync(test, {recursive: true, force: true, maxRetries: 6, retryDelay: 200});
@@ -88,7 +94,6 @@ async function launch() {
 async function exercise() {
   const {app, BrowserWindow, Tray, dialog} = require('electron');
   const test = process.env.YZ_SHELL_TEST_ROOT;
-  const root = path.join(test, '映作 app');
   const results = [], answers = [];
   let tray, menu;
   const assignMenu = Tray.prototype.setContextMenu;
@@ -103,7 +108,7 @@ async function exercise() {
     answers.push(answer);
     return answer;
   };
-  require(path.join(root, 'desktop/entry.cjs'));
+  require(fs.realpathSync.native(process.env.YZ_SHELL_TEST_ENTRY));
   await app.whenReady();
   const win = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible() && !w.webContents.isLoading() && w.webContents.getURL().startsWith('yingzuo://')), 'visible workbench');
   const ui = source => win.webContents.executeJavaScript(source);
