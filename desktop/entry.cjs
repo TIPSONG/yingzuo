@@ -16,7 +16,7 @@ if (target) {
   };
   app.whenReady().then(() => runSmoke(target, {app, safeStorage: require('electron').safeStorage})).then(ok => finish(ok ? 0 : 1), () => finish(1));
 } else {
-  const {app} = require('electron');
+  const {app, protocol} = require('electron');
   const webui = process.argv.includes('--webui');
   const stop = webui && process.argv.includes('--webui-stop');
   // 与 main.cjs 一致的开发期 userData（锁按 userData 计算）
@@ -26,8 +26,10 @@ if (target) {
       if (!stop) console.log(`映作 WebUI 配对入口：${invite}`);
     } catch (error) { console.error(error.message); app.exit(1); return; }
   } else if (!app.isPackaged) app.setPath('userData', path.join(path.resolve(__dirname, '..'), '.local', 'electron-profile'));
-  if (!app.requestSingleInstanceLock({webuiAction: stop ? 'stop' : 'pair'}) || stop) app.quit();
-  else if (webui) {
+  if (!app.requestSingleInstanceLock({webuiAction: stop ? 'stop' : 'pair'}) || stop) { app.quit(); return; }
+  // Electron requires scheme privileges before ready, including during an asynchronous backup restore.
+  protocol.registerSchemesAsPrivileged([{scheme: 'yingzuo', privileges: {standard: true, secure: true, supportFetchAPI: true, corsEnabled: true}}]);
+  if (webui) {
     try { require('./main.cjs'); } catch (error) { console.error(error.message); app.exit(1); }
   }
   else {

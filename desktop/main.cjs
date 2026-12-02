@@ -59,7 +59,6 @@ if (dataRoot.mode === 'development') {
 }
 app.setName('映作');
 if (!acceptance && !app.isPackaged) app.setPath('userData', path.join(LEGACY_LOCAL, 'electron-profile'));
-protocol.registerSchemesAsPrivileged([{scheme:'yingzuo',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true}}]);
 const configRepo = new ConfigRepository(layout.config, {legacyFile: path.join(__dirname, 'config.local.json')});
 configRepo.load();
 acceptance?.configureAcceptance(configRepo);

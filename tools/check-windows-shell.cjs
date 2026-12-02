@@ -32,10 +32,35 @@ function childExit(executable, args, options, timeout) {
   });
 }
 
+async function checkDesktopLauncher(appRoot, test, env) {
+  const {ensureLayout} = require('../desktop/repositories/data-root.cjs');
+  const {createAppBackup, scheduleAppRestore} = require('../desktop/maintenance/app-backup.cjs');
+  const layout = ensureLayout(path.join(test, 'launcher data'));
+  const draft = path.join(layout.drafts, '样例.json');
+  fs.writeFileSync(draft, '"backed up"');
+  const backup = await createAppBackup({layout});
+  fs.writeFileSync(draft, '"changed"');
+  await scheduleAppRestore(layout, backup.dir);
+
+  fs.copyFileSync(path.join(repo, 'Start-Desktop.cmd'), path.join(appRoot, 'Start-Desktop.cmd'));
+  const report = path.join(test, 'launcher init.json');
+  // Start-Desktop detaches Electron. On Windows -Wait includes the launcher's descendants.
+  const powershell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const run = "$p = Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c Start-Desktop.cmd' -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode";
+  await childExit(powershell, ['-NoProfile', '-NonInteractive', '-Command', run], {
+    cwd: appRoot,
+    env: {...env, YINGZUO_DATA_ROOT: layout.root, YZ_INIT_CHECK: report, YZ_INIT_EXPECT_DATA_ROOT: layout.root},
+  }, 60000);
+  assert.equal(JSON.parse(fs.readFileSync(report, 'utf8')).ok, true);
+  assert.equal(fs.readFileSync(draft, 'utf8'), '"backed up"', 'desktop launcher must restore before opening the database');
+  assert(!fs.existsSync(path.join(layout.root, 'pending-app-restore.json')));
+  console.log('PASS Windows desktop launcher restored the registered backup');
+}
+
 async function launch() {
   if (process.platform !== 'win32') throw new Error('Requires Windows.');
   const test = fs.mkdtempSync(path.join(os.tmpdir(), 'yingzuo-shell-'));
-  const appRoot = path.join(test, 'app');
+  const appRoot = path.join(test, '映作 app');
   try {
     // The developer entry derives its singleton profile from its source directory.
     // Keep even that profile separate from a normal desktop checkout.
@@ -51,6 +76,7 @@ async function launch() {
     const checks = JSON.parse(fs.readFileSync(path.join(test, 'result.json'), 'utf8'));
     assert.deepEqual(checks, ['dialog-cancel', 'dialog-select', 'hide', 'show', 'quit']);
     console.log('Windows shell checks passed: ' + checks.join(', '));
+    await checkDesktopLauncher(appRoot, test, env);
   } finally {
     // Remove the junction itself before any recursive cleanup.
     const modules = path.join(appRoot, 'node_modules');
@@ -62,7 +88,7 @@ async function launch() {
 async function exercise() {
   const {app, BrowserWindow, Tray, dialog} = require('electron');
   const test = process.env.YZ_SHELL_TEST_ROOT;
-  const root = path.join(test, 'app');
+  const root = path.join(test, '映作 app');
   const results = [], answers = [];
   let tray, menu;
   const assignMenu = Tray.prototype.setContextMenu;

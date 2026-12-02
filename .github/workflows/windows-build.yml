@@ -4,7 +4,7 @@ name: Windows build
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['package.json', 'package-lock.json', 'desktop/**', 'shared/**', 'tools/build-win.cjs', 'tools/check-installed-windows.ps1', 'tools/check-windows-shell.cjs', 'tools/windows-shell-dialog.ps1', 'tools/check-webui.cjs', 'tools/release-assets.cjs', 'tools/publish-release.cjs', 'tests/release-assets.test.cjs', 'tests/publish-release.test.cjs', '.github/workflows/windows-build.yml']
+    paths: ['package.json', 'package-lock.json', 'Start-Desktop.cmd', 'desktop/**', 'shared/**', 'tools/build-win.cjs', 'tools/check-installed-windows.ps1', 'tools/check-portable-webui.cjs', 'tools/check-windows-shell.cjs', 'tools/windows-shell-dialog.ps1', 'tools/check-webui.cjs', 'tools/release-assets.cjs', 'tools/publish-release.cjs', 'tests/release-assets.test.cjs', 'tests/publish-release.test.cjs', '.github/workflows/windows-build.yml']
 
 permissions:
   contents: read
@@ -31,11 +31,14 @@ jobs:
           Get-ChildItem "$($unpacked.FullName)\resources\app.asar.unpacked\node_modules\better-sqlite3\build\Release\*.node"
       - name: Run packaged self-test (--yz-smoke)
         shell: pwsh
+        timeout-minutes: 3
         run: |
           $unpacked = Get-ChildItem dist -Directory | Where-Object Name -like 'win-unpacked*' | Select-Object -First 1
           $exe = Get-ChildItem $unpacked.FullName -Filter *.exe | Where-Object Name -notlike 'Uninstall*' | Select-Object -First 1
-          $out = Join-Path $env:RUNNER_TEMP 'yz-smoke.json'
-          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--yz-smoke=$out" -WindowStyle Hidden -PassThru -Wait
+          $out = Join-Path $env:RUNNER_TEMP "yz smoke $([guid]::NewGuid()).json"
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList ('"--yz-smoke={0}"' -f $out) -WindowStyle Hidden -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill($true); throw '打包自检超时' }
+          if ($p.ExitCode -ne 0) { throw "打包自检异常退出（退出码 $($p.ExitCode)）" }
           if (-not (Test-Path $out)) { throw "自检没有写出结果（退出码 $($p.ExitCode)）" }
           Get-Content $out
           $r = Get-Content $out -Raw | ConvertFrom-Json
@@ -45,14 +48,18 @@ jobs:
           Copy-Item $out dist/smoke-result.json
       - name: Business init check (isolated data root)
         shell: pwsh
+        timeout-minutes: 3
         run: |
           $unpacked = Get-ChildItem dist -Directory | Where-Object Name -like 'win-unpacked*' | Select-Object -First 1
           $exe = Get-ChildItem $unpacked.FullName -Filter *.exe | Where-Object Name -notlike 'Uninstall*' | Select-Object -First 1
-          $root = Join-Path $env:RUNNER_TEMP 'yz-init-data'; New-Item -ItemType Directory -Force $root | Out-Null
-          $out = Join-Path $env:RUNNER_TEMP 'yz-init.json'
-          $env:YINGZUO_DATA_ROOT = $root; $env:YZ_INIT_CHECK = $out
-          $p = Start-Process -FilePath $exe.FullName -WindowStyle Hidden -PassThru
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw '业务初始化检查超时' }
+          $scope = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "yz init $([guid]::NewGuid())")
+          $env:YINGZUO_DATA_ROOT = Join-Path $scope.FullName 'data'
+          $profile = Join-Path $scope.FullName 'profile'
+          $out = Join-Path $scope.FullName 'result.json'
+          $env:YZ_INIT_CHECK = $out
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList ('"--user-data-dir={0}"' -f $profile) -WindowStyle Hidden -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill($true); throw '业务初始化检查超时' }
+          if ($p.ExitCode -ne 0) { throw "业务初始化异常退出（退出码 $($p.ExitCode)）" }
           if (-not (Test-Path $out)) { throw "业务初始化没有写出结果（退出码 $($p.ExitCode)）" }
           Get-Content $out
           $r = Get-Content $out -Raw | ConvertFrom-Json
@@ -66,6 +73,13 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: ./tools/check-installed-windows.ps1
+      - name: Check portable WebUI relaunch on the same TEMP
+        shell: pwsh
+        timeout-minutes: 7
+        run: |
+          $portable = @(Get-ChildItem -LiteralPath dist -File -Filter 'Yingzuo-Portable-*.exe')
+          if ($portable.Count -ne 1) { throw 'Expected exactly one portable package.' }
+          node tools/check-portable-webui.cjs ($portable[0].FullName)
       - name: Check native Windows file picker and tray lifecycle
         timeout-minutes: 4
         run: node tools/check-windows-shell.cjs

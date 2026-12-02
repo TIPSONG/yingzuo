@@ -1,6 +1,6 @@
 {
   "name": "yingzuo",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "private": true,
   "description": "映作：Windows 本地绘图工作台（Electron + ComfyUI）",
   "main": "desktop/entry.cjs",
@@ -88,6 +88,7 @@
       "shortcutName": "映作"
     },
     "portable": {
+      "unpackDirName": true,
       "artifactName": "Yingzuo-Portable-${version}-x64.${ext}"
     },
     "publish": null
