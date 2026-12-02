@@ -26,8 +26,35 @@ class TempJournal {
     fs.mkdirSync(path.dirname(this.file), {recursive: true});
     const tmp = `${this.file}.tmp`; fs.writeFileSync(tmp, JSON.stringify({items})); fs.renameSync(tmp, this.file);
   }
-  add(paths, info = {}, claims = null) { if (!this.file || !paths.length) return; const items = this.read(); for (const p of paths) if (!items.some(i => i.path === p)) items.push({path: p, at: new Date().toISOString(), ...info, identity: claims ? claims.get(p) ?? null : fileIdentity(p)}); this.write(items); }
-  remove(paths) { if (!this.file || !paths.length) return; this.write(this.read().filter(i => !paths.includes(i.path))); }
+  add(paths, info = {}, claims = null) {
+    if (!this.file || !paths.length) return;
+    const items = this.read().filter(item => !paths.includes(item.path));
+    for (const file of paths) items.push({path: file, at: new Date().toISOString(), ...info, identity: claims ? claims.get(file) ?? null : fileIdentity(file)});
+    this.write(items);
+  }
+  cleanup(paths, claims) {
+    const cleared = new Set();
+    for (const file of paths) {
+      if (!claims.has(file)) continue;
+      try {
+        const current = fs.lstatSync(file, {bigint: true, throwIfNoEntry: false});
+        if (current) {
+          if (!sameIdentity(claims.get(file), identityFromStat(current))) continue;
+          fs.unlinkSync(file);
+        }
+        cleared.add(file);
+      } catch { /* 保留登记，下次启动时恢复。 */ }
+    }
+    if (!this.file || !cleared.size) return;
+    try {
+      const keep = item => {
+        if (!cleared.has(item.path)) return true;
+        const expected = claims.get(item.path);
+        return expected ? !sameIdentity(expected, item.identity) : item.identity != null;
+      };
+      this.write(this.read().filter(keep));
+    } catch { /* 保留登记，下次启动时恢复。 */ }
+  }
   /** 启动恢复：逐项删除登记的未提交临时文件；删不掉的保留在登记中。 */
   recover() {
     const left = [], removed = [];
@@ -62,18 +89,11 @@ class WorkerPool {
           w.terminate().catch(() => {});
         }
         if (job.claims.size) {
-          const temps = job.temps.slice();
-          const c = exited.then(() => {
-            const failed = [];
-            for (const t of temps) {
-              try {
-                if (!fs.existsSync(t)) continue;
-                if (!sameIdentity(job.claims.get(t), fileIdentity(t))) { failed.push(t); continue; }
-                fs.rmSync(t, {force: true});
-              } catch { failed.push(t); }
-            }
-            try { this.journal.remove(temps.filter(t => !failed.includes(t))); } catch { /* 记录保留，下次启动处理 */ }
-          });
+          // 缩略图本身是 worker 的输出，消费者发布或读取后才释放。此间若主进程退出，登记仍可恢复。
+          const output = ok && job.kind === 'thumbnail' ? job.args.tmp : null;
+          if (output) v.release = () => this.journal.cleanup([output], job.claims);
+          const temps = job.temps.filter(file => file !== output);
+          const c = exited.then(() => this.journal.cleanup(temps, job.claims));
           this.cleanups.add(c); c.finally(() => this.cleanups.delete(c));
         }
         (ok ? resolve : reject)(v);

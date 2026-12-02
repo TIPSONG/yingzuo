@@ -19,7 +19,7 @@ function server(t, handler) {
 }
 
 test('ComfyUI 探测：端口未监听 / 端口被其他程序占用 / 真实身份', async t => {
-  const closed = await probeComfy('http://127.0.0.1:1/', {portCheck: async () => ({reachable: false, error: '端口未监听（服务未运行）'})});
+  const closed = await probeComfy('http://127.0.0.1:1/', {portCheck: async () => ({reachable: false, code: 'ECONNREFUSED', error: '端口未监听（服务未运行）'})});
   assert.equal(closed.summary, 'offline');
   const other = await server(t, (req, res) => { res.writeHead(200, {'content-type': 'text/html'}); res.end('<html>nginx</html>'); });
   const occupied = await probeComfy(other, {WebSocketImpl: null});
@@ -30,6 +30,29 @@ test('ComfyUI 探测：端口未监听 / 端口被其他程序占用 / 真实身
   const noWs = await probeComfy(comfy, {WebSocketImpl: class { constructor() { setTimeout(() => this.onerror({message: 'refused'}), 5); } close() {} }});
   assert.equal(noWs.summary, 'degraded');
 });
+test('a failed HTTP identity check verifies the current port before classifying a stopping or unresponsive service', async () => {
+  const reachable = {reachable: true}, refused = {reachable: false, code: 'ECONNREFUSED'};
+  const timedOut = {reachable: false, code: 'TIMEOUT', error: 'timeout'};
+  const url = 'http://127.0.0.1:1/';
+  async function failedProbe(ports, expected) {
+    const checks = [...ports];
+    const result = await probeComfy(url, {
+      portCheck: async () => { assert.ok(checks.length); return checks.shift(); },
+      fetchImpl: async () => { throw new TypeError('fetch failed'); },
+    });
+    assert.deepEqual(checks, []);
+    assert.equal(result.summary, expected);
+    assert.deepEqual(result.port, ports.at(-1));
+    return result;
+  }
+  assert.equal((await failedProbe([reachable, refused], 'offline')).identity, null);
+  assert.match((await failedProbe([reachable, reachable], 'unknown')).identity.error, /未响应/);
+  await failedProbe([reachable, timedOut], 'unknown');
+  await failedProbe([timedOut], 'unknown');
+  const errorResponse = await probeComfy(url, {portCheck: async () => reachable, fetchImpl: async () => new Response(null, {status: 503})});
+  assert.equal(errorResponse.summary, 'unknown');
+  assert.match(errorResponse.identity.error, /503/);
+});
 test('LM Studio 探测：API 与模型清单分开，Gemma 动态核对', async t => {
   const lm = await server(t, (req, res) => { res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify({data: [{id: 'hauhaucs/gemma-4-12b-q4_k_m'}]})); });
   const r = await probeLmStudio(lm + 'v1', {cli: {available: false, error: 'no cli'}});
@@ -38,6 +61,40 @@ test('LM Studio 探测：API 与模型清单分开，Gemma 动态核对', async 
   assert.equal(findModel(null, ['gemma']).found, false);
   const off = await probeLmStudio('http://127.0.0.1:1/v1', {portCheck: async () => ({reachable: false, error: 'x'}), cli: {available: true, path: 'lms'}});
   assert.equal(off.summary, 'app-only');
+});
+test('被动探测 LM Studio：离线或非模型端点不查询实例，也不执行 lms ps', async () => {
+  const calls = [];
+  const cli = {available: true, listLoaded: () => calls.push('lms ps')};
+  const options = {includeLoaded: true, cli, fetchImpl: async url => { calls.push(url.href); return new Response('<html>other service</html>'); }};
+  const base = 'http://127.0.0.1:17549/v1/';
+  const offline = await probeLmStudio(base, {...options, portCheck: async () => ({reachable: false})});
+  assert.equal(offline.summary, 'app-only'); assert.equal(offline.loaded, null); assert.deepEqual(calls, []);
+  const wrong = await probeLmStudio(base, {...options, portCheck: async () => ({reachable: true})});
+  assert.equal(wrong.api.ok, false); assert.equal(wrong.loaded, null); assert.deepEqual(calls, [base + 'models']);
+});
+test('被动探测在配置端口只读查询运行实例；仅 OpenAI 兼容时仍提供可用模型', async t => {
+  const calls = [];
+  let native = {models: [{key: 'model-a', loaded_instances: [{id: 'worker-a', config: {context_length: 4096}}]}, {key: 'model-b', loaded_instances: []}]};
+  const origin = await server(t, (req, res) => {
+    calls.push([req.method, req.url]);
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(JSON.stringify(req.url === '/local/v1/models' ? {data: [{id: 'model-a'}]} : native));
+  });
+  const options = {includeLoaded: true, cli: {available: true, listLoaded: () => calls.push('lms ps')}};
+  const base = origin + 'local/v1';
+  const ready = await probeLmStudio(base, options);
+  assert.equal(ready.summary, 'api-ready');
+  assert.deepEqual(ready.loaded, [{identifier: 'worker-a', modelKey: 'model-a', contextLength: 4096, owned: false}]);
+  native = {data: [{id: 'model-a'}]};
+  const compatible = await probeLmStudio(base, options);
+  assert.equal(compatible.api.ok, true); assert.equal(compatible.models[0].id, 'model-a'); assert.match(compatible.loaded.error, /实例清单/);
+  native = {models: [{key: 'model-a', loaded_instances: []}, {key: 'model-b', type: 'embedding'}]};
+  const partial = await probeLmStudio(base, options);
+  assert.equal(partial.api.ok, true); assert.match(partial.loaded.error, /未返回完整实例信息/);
+  const readinessOnly = await probeLmStudio(base);
+  assert.equal(readinessOnly.api.ok, true); assert.equal(readinessOnly.loaded, null);
+  const list = ['GET', '/local/v1/models'], instances = ['GET', '/local/api/v1/models'];
+  assert.deepEqual(calls, [list, instances, list, instances, list, instances, list]);
 });
 test('checkPort 对未监听端口给出原因', async () => {
   const r = await checkPort('127.0.0.1', 1, 500); assert.equal(r.reachable, false); assert.ok(r.error);
@@ -70,11 +127,13 @@ test('按需启动：已有服务视为 external；端口被占用报错；启�
   assert.equal((await ext.m.ensureRunning(config)).ownership, 'external');
   const occ = manager(t, {probe: async () => ({summary: 'port-occupied', identity: {error: '被占用'}})});
   await assert.rejects(occ.m.ensureRunning(config), e => e.code === 'SERVICE_IDENTITY');
+  const unknown = manager(t, {probe: async () => ({summary: 'unknown', identity: {error: '端口可连接，ComfyUI 未响应'}})});
+  await assert.rejects(unknown.m.ensureRunning(config), e => e.code === 'SERVICE_UNAVAILABLE');
   // 构造一个真实的 python 与 main.py 路径
   let probes = 0;
   const {EventEmitter} = require('node:events');
   const spawned = [];
-  const st = manager(t, {probe: async () => (++probes >= 3 ? {summary: 'ready'} : {summary: 'offline'}), spawnImpl: (exe, args, opts) => { spawned.push({exe, args, opts}); const c = new EventEmitter(); c.pid = 777; return c; }});
+  const st = manager(t, {probe: async () => ({summary: ['offline', 'unknown', 'ready'][probes++]}), spawnImpl: (exe, args, opts) => { spawned.push({exe, args, opts}); const c = new EventEmitter(); c.pid = 777; return c; }});
   const root = path.join(st.d, 'Comfy'); fs.mkdirSync(root); fs.writeFileSync(path.join(root, 'main.py'), ''); fs.writeFileSync(path.join(st.d, 'python'), '');
   config.comfy.root = root; config.comfy.python = path.join(st.d, 'python'); config.comfy.extraArgs = ['--lowvram', '--port=9999', '; rm -rf /'];
   st.ids.set(777, {pid: 777, executable: config.comfy.python, startTime: 'ticks:1'});
@@ -101,6 +160,30 @@ test('启动超时与进程提前退出给出日志位置', async t => {
 test('缺少 Python/目录时给出可操作的错误而不是崩溃', async t => {
   const {m} = manager(t); const config = defaults('linux');
   assert.throws(() => m.buildCommand(config), /Python/);
+});
+test('LM Studio CLI：版本探测识别构建号和旧版横幅；帮助或错误文本不当作版本', async () => {
+  const help = {code: 0, stdout: 'Commands:\n   server   Manage the local server', stderr: ''};
+  const commit = 'CLI commit: 138dcff';
+  const footer = 'Contribute: https://github.com/lmstudio-ai/lms';
+  const oldBanner = `\x1b[38;5;166mLM Studio CLI\x1b[0m\r\n${commit}\r\n\r\nDocs: https://lmstudio.ai/docs/developer\r\n${footer}`;
+  const unsupported = {code: 1, stdout: '', stderr: 'Unknown option: --version'};
+  for (const [responses, expected, calls] of [
+    [[{code: 0, stdout: commit}], '构建 138dcff', ['--help', '--version']],
+    [[unsupported, {code: 0, stdout: oldBanner}], '构建 138dcff', ['--help', '--version', 'version']],
+    [[{code: 0, stdout: '', stderr: 'lms v1.2.3-rc.1'}], 'v1.2.3-rc.1', ['--help', '--version']],
+    [[{code: 1, stderr: commit}, {code: 0, stdout: footer}], null, ['--help', '--version', 'version']],
+  ]) {
+    const seen = [];
+    const lm = new LmStudioAdapter({cliPath: '/test/lms', exists: () => true, runImpl: async (_file, [arg]) => {
+      seen.push(arg);
+      return arg === '--help' ? help : responses.shift();
+    }});
+    const result = await lm.detect();
+    assert.equal(result.version, expected);
+    assert.equal(result.available, true);
+    assert.equal(result.canStartServer, true);
+    assert.deepEqual(seen, calls);
+  }
 });
 test('LM Studio CLI：解析命令、只卸载登记实例、外部服务不停止', async t => {
   const d = tmp(t);

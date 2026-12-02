@@ -112,7 +112,7 @@ async function fixture(t,initial=workspace(),options={}) {
     './services/update-check.cjs':{...realUpdates,createUpdateService(args){const service=realUpdates.createUpdateService(args);stopServices.push(()=>service.stopSchedule());return service;}},
     './services/api.cjs':{...realApi,createApi(args){
       // 保留真实 API/退出保护，仅隔离与本机安装和端口有关的后台探测/进程归属。
-      const api=realApi.createApi({...args,comfy:{verifyOwned:async()=>false}});
+      const api=realApi.createApi({...args,comfy:options.comfy ?? {verifyOwned:async()=>false}});
       return {...api,start(){}};
     }},
     './core/worker-pool.cjs':{...realPool,
@@ -140,6 +140,53 @@ async function connected(t,initial=workspace(tab('a'),tab('b'))) {
   const f=await fixture(t,initial);f.bounds({x:200,y:80,width:1200,height:800});
   assert.equal((await f.send('connect')).ok,true);return f;
 }
+
+test('stopping the managed service saves native edits, announces disconnection and allows reconnecting the same tab', async t => {
+  let owned = false, failStop = false, stopCount = 0;
+  const f = await fixture(t, workspace(tab('a')), {comfy: {
+    verifyOwned: async () => owned,
+    stop: async () => {
+      stopCount++;
+      assert.deepEqual(f.read().tabs[0].graph, graph('unsaved native edit'));
+      if (failStop) throw new Error('stop failed');
+      return {stopped: true};
+    },
+  }});
+  f.fetchHook = async url => new Response(JSON.stringify(new URL(url).pathname === '/queue'
+    ? {queue_pending: [], queue_running: []} : {system: {}, devices: []}));
+  f.bounds({x:200,y:80,width:1200,height:800});
+  assert.equal((await f.send('connect')).ok, true);
+  f.nativeGraph = graph('unsaved native edit');
+
+  assert.equal((await f.api('services.stopComfy')).error.code, 'NOT_OWNED');
+  assert.equal(f.editor().visible, true);
+  owned = true;
+  f.writeHook = () => { throw new Error('save failed'); };
+  assert.match((await f.api('services.stopComfy')).error.message, /save failed/);
+  assert.equal(stopCount, 0);
+  assert.equal(f.editor().visible, true);
+  f.writeHook = null;
+  failStop = true;
+  assert.match((await f.api('services.stopComfy')).error.message, /stop failed/);
+  assert.equal((await f.send('boot')).state.connected, true);
+  assert.equal(f.editor().visible, true);
+  const stoppedEvents = () => (f.appEvents ?? []).filter(e => e.type === 'services.comfy' && e.data.phase === 'stopped');
+  assert.equal(stoppedEvents().length, 0);
+
+  failStop = false;
+  assert.deepEqual((await f.api('services.stopComfy')).data, {stopped:true});
+  assert.equal(f.editor().visible, false);
+  const update = f.statuses.at(-1);
+  assert.equal(update.connected, false);
+  assert.equal(update.transportConnected, false);
+  assert.equal(update.snapshot, null);
+  assert.equal(stoppedEvents().length, 1);
+  const reopened = await f.send('connect');
+  assert.equal(reopened.state.connected, true);
+  assert.equal(reopened.state.activeId, 'a');
+  assert.deepEqual(reopened.snapshot.graph, graph('unsaved native edit'));
+  assert.equal(f.editor().visible, true);
+});
 
 test('损坏的 MCP 配置允许启动桌面并在设置中修复', async t => {
   const f = await fixture(t, workspace(), {config: {mcp: null}});

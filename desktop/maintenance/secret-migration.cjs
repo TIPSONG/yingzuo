@@ -8,7 +8,7 @@ const {writeFileAtomic} = require('../core/fs-atomic.cjs');
 const SF = require('../../shared/secret-fields.cjs');
 const {sanitizeFields, scanForm, scanNamedSecrets} = require('../../shared/form-secrets.cjs');
 const {secureSnapshot, scanSnapshot} = require('../services/snapshot-secrets.cjs');
-const {SnapshotStore} = require('../repositories/task-repo.cjs');
+const {SnapshotStore, snapshotTitle} = require('../repositories/task-repo.cjs');
 const {cleanSource} = require('../repositories/template-repo.cjs');
 
 function migrateStoredGraphs({db, layout, repo, policy, credentials, persistDrafts = null, now = () => new Date().toISOString()}) {
@@ -171,9 +171,10 @@ function migrateStoredGraphs({db, layout, repo, policy, credentials, persistDraf
   const snapDir = layout['task-snapshots'] ?? path.join(layout.root, 'task-snapshots');
   if (db) {
     let rows = [];
-    try { rows = db.all('SELECT DISTINCT snapshot_ref, snapshot_hash FROM tasks'); }
+    try { rows = db.all('SELECT snapshot_ref, snapshot_hash, MAX(workflow_title IS NULL) AS needs_title FROM tasks GROUP BY snapshot_ref, snapshot_hash'); }
     catch { problem('task-snapshot', 'database', 'READ_FAILED'); }
     const store = fs.existsSync(snapDir) ? new SnapshotStore(snapDir) : null;
+    const missingTitles = [];
     for (const r of rows) {
       let original, snapshot, hits;
       try {
@@ -187,14 +188,23 @@ function migrateStoredGraphs({db, layout, repo, policy, credentials, persistDraf
         const secured = secureSnapshot(snapshot, {policy, credentials, objectInfo});
         checkRefs(secured);
         if (scanSnapshot(secured, {policy, objectInfo}).length) throw new Error('snapshot remains unresolved');
-        if (same(secured, original)) { if (hits.length) problem('task-snapshot', r.snapshot_ref, 'UNRESOLVED', hits); continue; }
+        const title = snapshotTitle(secured);
+        if (same(secured, original)) {
+          if (hits.length) problem('task-snapshot', r.snapshot_ref, 'UNRESOLVED', hits);
+          else if (r.needs_title && title) missingTitles.push([title, r.snapshot_ref, r.snapshot_hash]);
+          continue;
+        }
         const next = store.put(secured);
         store.get(next.ref, next.hash); // put 可能复用已存在文件，先核实再提交引用
-        db.transaction(() => db.run('UPDATE tasks SET snapshot_ref = ?, snapshot_hash = ? WHERE snapshot_ref = ? AND snapshot_hash = ?', next.ref, next.hash, r.snapshot_ref, r.snapshot_hash));
+        db.transaction(() => db.run('UPDATE tasks SET snapshot_ref = ?, snapshot_hash = ?, workflow_title = ? WHERE snapshot_ref = ? AND snapshot_hash = ?', next.ref, next.hash, title, r.snapshot_ref, r.snapshot_hash));
         if (!db.get('SELECT 1 AS x FROM tasks WHERE snapshot_ref = ?', r.snapshot_ref)) fs.rmSync(path.join(snapDir, ...r.snapshot_ref.split('/').slice(1)), {force: true});
         note('task-snapshot', r.snapshot_ref, hits, true);
       } catch { problem('task-snapshot', r.snapshot_ref, 'MIGRATION_FAILED', hits); }
     }
+    // 利用已经校验过的旧快照补全队列摘要，保留其原文件、哈希和版本。
+    if (missingTitles.length) db.transaction(() => {
+      for (const args of missingTitles) db.run('UPDATE tasks SET workflow_title = ? WHERE snapshot_ref = ? AND snapshot_hash = ? AND workflow_title IS NULL', ...args);
+    });
   }
 
   // 备份复制整个目录。孤立旧文件也必须检查；不删除或改写没有数据库归属的数据。

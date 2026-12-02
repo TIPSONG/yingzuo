@@ -36,12 +36,16 @@ function createApi(ctx) {
     if (comfyProbe.summary === 'ready') ctx.taskService?.warmObjectInfo?.().catch?.(() => {}); // RV02：连上即缓存节点定义（落盘），供首次保存识别敏感字段
     const lm = lmFor();
     const cli = await lm.detect();
-    try { lmProbe = await probeLmService(config.lmstudio.url, {fetchImpl, cli: {...cli, listLoaded: cli.available && cli.canListLoaded ? () => lm.listLoaded() : null}}); }
+    try { lmProbe = await probeLmService(config.lmstudio.url, {fetchImpl, cli, includeLoaded: true}); }
     catch (e) { lmProbe = {summary: 'config-error', error: e.message}; }
     lmProbe.gemma = findModel(lmProbe.models, ['gemma-4', 'gemma']);
     let lmOwned = false; try { lmOwned = lm.isServerOwned({port: lmPort()}); } catch { /* Invalid URL remains a settings error. */ }
+    if (lmOwned && Array.isArray(lmProbe.loaded)) {
+      const owned = new Set(lm.registry().ownedInstances ?? []);
+      for (const instance of lmProbe.loaded) instance.owned = owned.has(instance.identifier);
+    }
     lmProbe.serverOwnership = lmProbe.api?.ok ? (lmOwned ? 'owned' : 'external') : null;
-    const label = {ready: '已就绪', degraded: '已连接（WebSocket 异常）', offline: '未运行', 'port-occupied': '端口被占用', 'config-error': '配置错误', 'api-ready': 'API 已就绪', 'app-only': '已安装，API 未启动'};
+    const label = {ready: '已就绪', degraded: '已连接（WebSocket 异常）', offline: '未运行', unknown: '状态未确认', 'port-occupied': '端口被占用', 'config-error': '配置错误', 'api-ready': 'API 已就绪', 'app-only': '已安装，API 未启动'};
     lastStatus = {comfy: comfyProbe, lmstudio: lmProbe, summary: {comfy: label[comfyProbe.summary] ?? comfyProbe.summary, lmstudio: label[lmProbe.summary] ?? lmProbe.summary}};
     events.emit('services.status', null, lastStatus);
     return lastStatus;
@@ -145,8 +149,8 @@ function createApi(ctx) {
     }, {owner: 'start-comfy', timeoutMs: 1000}),
     'services.stopComfy': async () => guardedServiceOp('stop-comfy', async ({owned}) => {
       if (!owned) throw new AppError(CODES.NOT_OWNED, '当前 ComfyUI 不是本应用启动的实例（或无法核实），为安全起见不停止。');
-      const result = await comfy.stop(configRepo.config.comfy);
-      if (editor.connected) editor.disconnectEditor();
+      const result = await editor.stopComfy(() => comfy.stop(configRepo.config.comfy));
+      events.emit('services.comfy', null, {phase: 'stopped'});
       return result;
     }),
     /** RV06：释放显存会卸载后端所有模型。本应用实例在无任何任务时可直接释放；外部实例需显式确认（影响其他程序），且后端有任务时一律拒绝。 */

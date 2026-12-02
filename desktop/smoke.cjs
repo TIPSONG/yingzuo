@@ -55,14 +55,19 @@ async function runSmoke(target, {app, safeStorage}) {
     const sharp = require('sharp'); const png = path.join(tmp, 'w.png');
     await sharp({create: {width: 8, height: 8, channels: 3, background: '#406080'}}).png().toFile(png);
     const pool = new WorkerPool({size: 1});
+    let thumbnail;
     try {
       const h = await pool.run('sha256', {file: png});
       const m = await pool.run('imageMeta', {file: png});
-      const t = await pool.run('thumbnail', {src: png, tmp: path.join(tmp, 't.webp'), size: 4});
+      const thumbFile = path.join(tmp, 't.webp');
+      thumbnail = await pool.run('thumbnail', {src: png, tmp: thumbFile, size: 4});
+      await pool.cleaned();
+      const thumb = await sharp(thumbFile).metadata();
+      if (thumb.format !== 'webp' || thumb.width !== 4 || thumb.height !== 4) throw new Error('worker 生成的缩略图应为 4 × 4 WebP。');
       const c = await pool.run('copyFile', {src: png, dest: path.join(tmp, 'c.png')});
       if (!m.metadata?.dimensions?.width) throw new Error('worker 未读出尺寸');
-      return {sha256: h.sha256.slice(0, 12), format: m.format, thumbBytes: t.bytes, copied: c.bytes};
-    } finally { await pool.close(); }
+      return {sha256: h.sha256.slice(0, 12), format: m.format, thumbBytes: thumbnail.bytes, thumbnail: {format: thumb.format, width: thumb.width, height: thumb.height}, copied: c.bytes};
+    } finally { thumbnail?.release(); await pool.close(); }
   });
   await step('modules', () => { for (const m of ['./services/api.cjs', './services/task-service.cjs', './services/maintenance-service.cjs', './services/assets-api.cjs', './services/online/online-service.cjs']) require(m); return 'ok'; });
   await step('mcp', () => smokeMcp(tmp, safeStorage));

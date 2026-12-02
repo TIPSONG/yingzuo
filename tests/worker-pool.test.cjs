@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const {WorkerPool, WORKER} = require('../desktop/core/worker-pool.cjs');
+const {WorkerPool, TempJournal, WORKER} = require('../desktop/core/worker-pool.cjs');
 
 test('R17：sha256 在 worker 中计算，主线程计时器在此期间持续运行', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-wp-')); t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
@@ -52,12 +52,35 @@ test('S09：worker 内读取图片元数据（只回传小结果）、由 sharp 
   assert.ok(!Buffer.isBuffer(m.head));
   const big = await pool.run('imageMeta', {file: png, maxBytes: 10});
   assert.match(big.metadata.readError, /超过读取上限/);
-  const tmp = path.join(dir, 't.webp'); await pool.run('thumbnail', {src: png, tmp, size: 8});
-  const meta = await sharp(tmp).metadata(); assert.equal(meta.format, 'webp'); assert.ok(meta.width <= 8);
+  const tmp = path.join(dir, 't.webp'), thumbnail = await pool.run('thumbnail', {src: png, tmp, size: 8});
+  await pool.cleaned();
+  try { const meta = await sharp(tmp).metadata(); assert.equal(meta.format, 'webp'); assert.ok(meta.width <= 8); }
+  finally { thumbnail.release(); }
+  assert.equal(fs.existsSync(tmp), false);
   const dest = path.join(dir, 'copy.png'); await pool.run('copyFile', {src: png, dest});
   assert.deepEqual(fs.readFileSync(dest), fs.readFileSync(png));
   await assert.rejects(pool.run('copyFile', {src: png, dest}), e => e.code === 'EEXIST');
   await assert.rejects(pool.run('thumbnail', {src: path.join(dir, 'none.png'), tmp: path.join(dir, 'x.webp'), size: 8}));
+});
+test('成功缩略图提交前保留恢复登记；旧持有者不能释放重用同一路径的新文件', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-thumb-claim-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const journal = new TempJournal(path.join(dir, 'temps.json'));
+  const pool = new WorkerPool({size: 1, journalFile: journal.file}); t.after(() => pool.close());
+  const src = path.join(dir, 'input.png'), tmp = path.join(dir, 'thumb.tmp');
+  await require('sharp')({create: {width: 4, height: 4, channels: 3, background: 'white'}}).png().toFile(src);
+  const render = () => pool.run('thumbnail', {src, tmp, size: 4});
+  const old = await render(); await pool.cleaned();
+  assert.equal(journal.read().length, 1);
+  const published = path.join(dir, 'published.webp');
+  fs.renameSync(tmp, published);
+  const next = await render();
+  old.release(); await pool.cleaned();
+  assert.ok(fs.existsSync(tmp)); assert.equal(journal.read().length, 1);
+  assert.deepEqual(journal.recover().removed, [tmp], '模拟消费者提交前退出，在下次启动恢复');
+  assert.ok(fs.existsSync(published)); assert.equal(fs.existsSync(tmp), false);
+  fs.writeFileSync(tmp, 'unrelated'); next.release();
+  assert.equal(fs.readFileSync(tmp, 'utf8'), 'unrelated');
 });
 test('S09：AssetIndex 经 worker 扫描与生成缩略图；同一缓存键并发请求去重；源变化后丢弃结果', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-wp3-')); 

@@ -240,9 +240,9 @@ class AssetIndex {
       fs.mkdirSync(path.dirname(target), {recursive: true});
       const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
       const workerArgs = {src: r.canonical_path, tmp, size};
-      const cleanOwnedTemp = () => { if (sameIdentity(workerArgs.tmpIdentity, fileIdentity(tmp))) fs.rmSync(tmp, {force: true}); };
+      let workerOutput;
       try {
-        if (this.pool) await this.pool.run('thumbnail', workerArgs, {signal});
+        if (this.pool) workerOutput = await this.pool.run('thumbnail', workerArgs, {signal});
         else {
           const {fd, identity} = openOwnedTemp(tmp);
           workerArgs.tmpIdentity = identity;
@@ -253,11 +253,15 @@ class AssetIndex {
         }
         // 源在生成期间变化：丢弃结果（键含 mtime/大小，下次按新键生成）
         const st = fs.statSync(r.canonical_path);
-        if (st.size !== r.file_size || st.mtimeMs !== r.mtime) { cleanOwnedTemp(); throw new AppError(CODES.CONFLICT, '原图在生成缩略图期间已改变，请重试。'); }
+        if (st.size !== r.file_size || st.mtimeMs !== r.mtime) throw new AppError(CODES.CONFLICT, '原图在生成缩略图期间已改变，请重试。');
         if (!sameIdentity(workerArgs.tmpIdentity, fileIdentity(tmp))) throw Object.assign(new Error('缩略图临时位置已被替换，未提交。'), {code: 'SOURCE_CHANGED'});
         fs.renameSync(tmp, target);
         return {path: target, cached: false};
-      } catch (e) { cleanOwnedTemp(); if (e.code === 'UNSUPPORTED') throw new AppError(CODES.UNSUPPORTED, e.message); throw e; }
+      } catch (e) { if (e.code === 'UNSUPPORTED') throw new AppError(CODES.UNSUPPORTED, e.message); throw e; }
+      finally {
+        if (workerOutput) workerOutput.release();
+        else if (!this.pool && sameIdentity(workerArgs.tmpIdentity, fileIdentity(tmp))) fs.rmSync(tmp, {force: true});
+      }
     })().finally(() => this.thumbJobs.delete(key));
     this.thumbJobs.set(key, job);
     return job;

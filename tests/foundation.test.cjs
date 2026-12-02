@@ -14,7 +14,7 @@ const {Logger, redact, redactString} = require('../desktop/core/logger.cjs');
 const {CredentialStore} = require('../desktop/core/credentials.cjs');
 const {resolveDataRoot, ensureLayout, importLegacy} = require('../desktop/repositories/data-root.cjs');
 const {ConfigRepository, validate, defaults} = require('../desktop/repositories/config-repo.cjs');
-const {Database} = require('../desktop/repositories/database.cjs');
+const {Database, MIGRATIONS} = require('../desktop/repositories/database.cjs');
 const Store = require('../desktop/workspace-store.cjs');
 // Windows：数据库句柄在后注册的 after 钩子里关闭，删除失败时推迟到进程退出再删。
 const tmp = t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-f-')); t.after(() => { try { fs.rmSync(d, {recursive: true, force: true}); } catch { process.once('exit', () => { try { fs.rmSync(d, {recursive: true, force: true}); } catch { /* 留给系统清理 */ } }); } }); return d; };
@@ -200,11 +200,27 @@ test('旧设置默认关闭本地 MCP，监听端口与开关经校验后持久�
   assert.deepEqual(new ConfigRepository(file).load().config.mcp, {enabled: true, port: 17743});
 });
 for (const driver of ['better-sqlite3', 'node:sqlite']) {
+  test(`SQLite（${driver}）：v1 任务升级时保留原快照引用、哈希和版本`, t => {
+    const file = path.join(tmp(t), 'legacy.sqlite');
+    const old = new Database(file, {driver});
+    try {
+      old.migrate(MIGRATIONS.filter(m => m.version === 1));
+      assert.equal(old.schemaVersion, 1);
+      old.run(`INSERT INTO tasks(id,kind,state,workflow_id,snapshot_ref,snapshot_hash,input_revision,request_id,client_id,seq,created_at,updated_at)
+        VALUES('old','generate','succeeded','fp_old','original-ref','original-hash',6,'req','client',1,'then','then')`);
+    } finally { old.close(); }
+    const db = Database.open(file, {driver});
+    t.after(() => db.close());
+    assert.equal(db.schemaVersion, 2);
+    assert.deepEqual(db.get('SELECT workflow_title,workflow_id,snapshot_ref,snapshot_hash,input_revision FROM tasks WHERE id = ?', 'old'), {
+      workflow_title: null, workflow_id: 'fp_old', snapshot_ref: 'original-ref', snapshot_hash: 'original-hash', input_revision: 6,
+    });
+  });
   test(`SQLite（${driver}）：迁移、事务回滚、嵌套保存点、一致性备份、未来版本拒绝`, t => {
     const d = tmp(t), file = path.join(d, 'y.sqlite');
     const db = Database.open(file, {driver});
     t.after(() => db.close());
-    assert.equal(db.schemaVersion, 1);
+    assert.equal(db.schemaVersion, 2);
     assert.equal(db.get('PRAGMA journal_mode').journal_mode, 'wal');
     const row = (id) => ['INSERT INTO tasks(id,kind,state,workflow_id,snapshot_ref,request_id,client_id,seq,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)', id, 'generate', 'queued', 'w', 's', 'req-' + id, 'c', 1, 'now', 'now'];
     assert.throws(() => db.transaction(() => { db.run(...row('a')); throw new Error('boom'); }));

@@ -49,6 +49,24 @@ function env(t, available = true) {
 const filesUnder = dir => fs.existsSync(dir) ? fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => e.isDirectory() ? filesUnder(path.join(dir, e.name)) : [path.join(dir, e.name)]) : [];
 const assertNoText = (dir, text) => { for (const f of filesUnder(dir)) assert.equal(fs.readFileSync(f).includes(Buffer.from(text)), false, f); };
 
+test('旧任务从已校验快照补回人类可读标题，不重写历史快照；失效快照保留无标题回退', t => {
+  const e = env(t);
+  const snapshot = secureSnapshot({title: '原来的橙子图', uiGraph: emptyGraph(), apiPrompt: {}}, {policy: e.policy, credentials: e.credentials});
+  const good = e.add(snapshot);
+  const bad = e.add({...snapshot, title: '无法核实的标题'});
+  e.db.run('UPDATE tasks SET workflow_title = NULL');
+  fs.rmSync(e.fileOf(bad));
+  const original = fs.readFileSync(e.fileOf(good));
+  const report = e.migrate();
+  assert.equal(report.pending.length, 1);
+  assert.equal(report.migrated.length, 0);
+  assert.equal(e.tasks.get(bad.id).workflowTitle, null);
+  const restored = e.tasks.get(good.id);
+  assert.equal(restored.workflowTitle, '原来的橙子图');
+  assert.equal(restored.snapshotHash, good.snapshotHash);
+  assert.deepEqual(fs.readFileSync(e.fileOf(good)), original);
+});
+
 test('RR03: API-only legacy snapshot is pending without encryption and actual appBackup refuses before copying', async t => {
   const e = env(t, false), task = e.add({uiGraph: emptyGraph(), apiPrompt: api()});
   const original = fs.readFileSync(e.fileOf(task));
@@ -65,7 +83,7 @@ test('RR03: API-only legacy snapshot is pending without encryption and actual ap
 
 test('RR03: API definition-only sensitive field migrates, exact credential restores, shared references and lineage survive', async t => {
   const e = env(t), password = '  p4ss!  ';
-  const first = e.add({uiGraph: emptyGraph(), apiPrompt: api('access', password)});
+  const first = e.add({title: password, uiGraph: emptyGraph(), apiPrompt: api('access', password)});
   e.tasks.transition(first.id, 'preparing'); e.tasks.transition(first.id, 'failed');
   const retry = e.tasks.retry(first.id), oldFile = e.fileOf(first);
   const events = e.db.all('SELECT * FROM task_events');
@@ -79,6 +97,9 @@ test('RR03: API definition-only sensitive field migrates, exact credential resto
   assert.deepEqual(e.tasks.lineage(retry.id), [first.id, retry.id]);
   assert.deepEqual(e.db.all('SELECT * FROM task_events'), events);
   const snapshot = e.tasks.snapshotOf(a);
+  assert.equal(a.workflowTitle, snapshot.title);
+  assert.equal(b.workflowTitle, snapshot.title);
+  assert.ok(!a.workflowTitle.includes('p4ss!'));
   assert.equal(snapshot.apiPrompt[1].inputs.text, 'ordinary prompt');
   assert.equal((await resolveSecrets(snapshot.apiPrompt, name => e.credentials.get(name)))[1].inputs.access, password);
   assertNoText(e.layout['task-snapshots'], password);
