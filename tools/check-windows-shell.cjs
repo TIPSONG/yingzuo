@@ -61,13 +61,15 @@ async function launch() {
   if (process.platform !== 'win32') throw new Error('Requires Windows.');
   const temp = fs.realpathSync.native(process.env.RUNNER_TEMP || os.tmpdir());
   const test = fs.mkdtempSync(path.join(temp, 'yingzuo-shell-'));
-  const appRoot = path.join(test, 'app');
-  const launcherRoot = path.join(test, '映作 app');
+  const appRoot = path.join(test, '映作 app');
   try {
     // The developer entry derives its singleton profile from its source directory.
     // Keep even that profile separate from a normal desktop checkout.
     fs.mkdirSync(appRoot);
-    for (const name of ['desktop', 'shared', 'assets']) fs.cpSync(path.join(repo, name), path.join(appRoot, name), {recursive: true});
+    // Node 22 on Windows can corrupt Unicode destination names in its synchronous recursive copy.
+    for (const name of ['desktop', 'shared', 'assets']) {
+      await fs.promises.cp(path.join(repo, name), path.join(appRoot, name), {recursive: true});
+    }
     for (const name of fs.readdirSync(repo)) {
       if (name === 'package.json' || name.endsWith('.js')) fs.copyFileSync(path.join(repo, name), path.join(appRoot, name));
     }
@@ -79,12 +81,9 @@ async function launch() {
     const checks = JSON.parse(fs.readFileSync(path.join(test, 'result.json'), 'utf8'));
     assert.deepEqual(checks, ['dialog-cancel', 'dialog-select', 'hide', 'show', 'quit']);
     console.log('Windows shell checks passed: ' + checks.join(', '));
-    // Exercise the actual command launched from a Unicode path with a space.
-    fs.symlinkSync(appRoot, launcherRoot, 'junction');
-    await checkDesktopLauncher(launcherRoot, test, env);
+    await checkDesktopLauncher(appRoot, test, env);
   } finally {
     // Remove the junction itself before any recursive cleanup.
-    if (fs.existsSync(launcherRoot)) fs.unlinkSync(launcherRoot);
     const modules = path.join(appRoot, 'node_modules');
     if (fs.existsSync(modules)) fs.unlinkSync(modules);
     fs.rmSync(test, {recursive: true, force: true, maxRetries: 6, retryDelay: 200});
