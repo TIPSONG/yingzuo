@@ -33,7 +33,7 @@ async function fixture(t,initial=workspace(),options={}) {
     fs.writeFileSync(path.join(root,'.local','data','object-info-cache.json'),JSON.stringify({environment,data:options.objectInfo}));
   }
   const file=path.join(root,'.local','data','workspace.json');
-  // 测试关闭行为时不缩到托盘（mock 中也没有 Tray）。
+  // 关闭行为默认走退出流程，托盘测试按需提供 Electron 接口。
   fs.writeFileSync(path.join(root,'.local','data','config.json'),JSON.stringify({version:1,tray:{closeToTray:false,showNotifications:false},lmstudio:{cli:''},updates:{checkFrequency:'manual'},...options.config}));
   if(options.rawWorkspace!==undefined)fs.writeFileSync(file,options.rawWorkspace);
   else if(initial)Store.writeWorkspace(file,initial);
@@ -94,6 +94,15 @@ async function fixture(t,initial=workspace(),options={}) {
     showErrorBox:(title,message)=>state.errors.push({title,message}),
     showMessageBox:async()=>({response:2})
   },shell:{openPath:async()=>''},safeStorage:options.safeStorage??{isEncryptionAvailable:()=>false},session:{fromPartition(name){if(!state.partitions.has(name)){const ses=new EventEmitter();Object.assign(ses,{protocol:protocol(),setPermissionRequestHandler(fn){this.permissionRequest=fn;},setPermissionCheckHandler(fn){this.permissionCheck=fn;}});state.partitions.set(name,ses);}return state.partitions.get(name);}}};
+  if (options.tray) {
+    electron.nativeImage = {createFromPath: file => file};
+    electron.Menu = {buildFromTemplate: template => template};
+    electron.Tray = class extends EventEmitter {
+      constructor(icon) { super(); this.icon = icon; state.tray = this; this.menus = []; }
+      setToolTip(text) { this.tip = text; }
+      setContextMenu(items) { this.menus.push(plain(items)); }
+    };
+  }
   const bridge={};
   for(const [name,op] of Object.entries({getCapabilitiesSource:'capabilities',loadGraphSource:'load',snapshotSource:'snapshot',applyParametersSource:'parameters',compileSource:'compile'}))bridge[name]=(payload={})=>JSON.stringify({op,payload});
   bridge.setModeSource=(mode,expectedName)=>JSON.stringify({op:'mode',payload:{mode,expectedName}});
@@ -112,8 +121,12 @@ async function fixture(t,initial=workspace(),options={}) {
     './services/update-check.cjs':{...realUpdates,createUpdateService(args){const service=realUpdates.createUpdateService(args);stopServices.push(()=>service.stopSchedule());return service;}},
     './services/api.cjs':{...realApi,createApi(args){
       // 保留真实 API/退出保护，仅隔离与本机安装和端口有关的后台探测/进程归属。
-      const api=realApi.createApi({...args,comfy:options.comfy ?? {verifyOwned:async()=>false}});
-      return {...api,start(){}};
+      const api=realApi.createApi({...args,comfy:options.comfy ?? {verifyOwned:async()=>false},
+        probeComfy: options.probeComfy ?? (async () => ({summary: 'offline'})),
+        lmFactory: () => ({detect: async () => ({available: false})}),
+        probeLmStudio: async () => ({summary: 'offline'}),
+      });
+      return options.tray ? api : {...api,start(){}};
     }},
     './core/worker-pool.cjs':{...realPool,
       configureShared(options){fixturePool=new realPool.WorkerPool({size:2,journalFile:options.journalFile});return new realPool.TempJournal(options.journalFile).recover();},
@@ -122,7 +135,9 @@ async function fixture(t,initial=workspace(),options={}) {
     },
   };
   const requireMock=name=>mocks[name]??(name==='electron'?electron:name==='./workspace-store.cjs'?store:name==='./comfy-bridge-source.cjs'?bridge:name.startsWith('./')?require(path.join(desktopDir,name)):require(name));
-  vm.runInNewContext(source,{require:requireMock,__dirname:path.join(root,'desktop'),URL,Response,AbortSignal,structuredClone,fetch:async (url,init)=>state.fetchHook?state.fetchHook(url,init):({ok:true,json:async()=>({system:{},devices:[]})}),setTimeout(fn,ms){const id={};state.timers.set(id,{fn,ms});if(ms===500)queueMicrotask(()=>{if(state.timers.delete(id))fn();});return id;},clearTimeout:id=>state.timers.delete(id),setInterval(fn){state.intervals.push(fn);return {unref(){}};}},{filename:'desktop/main.cjs'});
+  // 使用固定启动参数和空环境，避免把测试进程的参数或个人配置带进桌面入口。
+  const desktopProcess = {argv: ['electron', '.'], platform: 'win32', env: {}};
+  vm.runInNewContext(source,{process:desktopProcess,require:requireMock,__dirname:path.join(root,'desktop'),URL,Response,AbortSignal,structuredClone,fetch:async (url,init)=>state.fetchHook?state.fetchHook(url,init):({ok:true,json:async()=>({system:{},devices:[]})}),setTimeout(fn,ms){const id={};state.timers.set(id,{fn,ms});if(ms===500)queueMicrotask(()=>{if(state.timers.delete(id))fn();});return id;},clearTimeout:id=>state.timers.delete(id),setInterval(fn){state.intervals.push(fn);return {unref(){}};}},{filename:'desktop/main.cjs'});
   await tick();
   assert.equal(state.errors.length,0,'mock application starts successfully');
   state.window=state.windows[0];
@@ -140,6 +155,34 @@ async function connected(t,initial=workspace(tab('a'),tab('b'))) {
   const f=await fixture(t,initial);f.bounds({x:200,y:80,width:1200,height:800});
   assert.equal((await f.send('connect')).ok,true);return f;
 }
+
+test('Windows tray, startup and dashboard share a probe and receive the same service status', async t => {
+  const first = deferred();
+  let probes = 0;
+  const f = await fixture(t, workspace(), {
+    tray: true,
+    probeComfy: async () => ++probes === 1 ? first.promise : {summary: 'offline'},
+  });
+  assert.equal(path.basename(f.tray.icon), 'tray-16.png');
+  assert.equal(f.tray.menus[0][1].label, 'ComfyUI：未检测');
+  assert.equal(probes, 1);
+  const pending = f.api('services.status');
+  first.resolve({summary: 'degraded'});
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(probes, 1);
+  const statuses = () => f.appEvents.filter(event => event.type === 'services.status');
+  assert.equal(statuses().length, 1);
+  assert.equal(statuses()[0].sequence, result.data.sequence);
+  assert.deepEqual(statuses()[0].data.summary, result.data.summary);
+  assert.equal(f.tray.menus.length, 2);
+  assert.equal(f.tray.menus[1][1].label, 'ComfyUI：已连接（WebSocket 异常）');
+  assert.equal(f.tray.menus[1][2].label, 'LM Studio：未运行');
+  await f.api('services.status');
+  assert.equal(probes, 2);
+  assert.equal(statuses().length, 2);
+  assert.equal(f.tray.menus[2][1].label, 'ComfyUI：未运行');
+});
 
 test('stopping the managed service saves native edits, announces disconnection and allows reconnecting the same tab', async t => {
   let owned = false, failStop = false, stopCount = 0;
