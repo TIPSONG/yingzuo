@@ -3,12 +3,13 @@ const api=window.yingzuoDesktop;
 const $=selector=>document.querySelector(selector);
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 let current={tabs:[],activeId:null,connected:false,currentView:'editor'}, snapshot=null, busy=false;
-let fieldRefs=[], contextVersion=0;
+let fieldRefs=[], contextVersion=0, renderedTabs='';
 function status(message,error=false){$('#status').textContent=message;$('#status').classList.toggle('error',error);reportBounds();}
 function reportBounds(){const rect=$('#editor-portal').getBoundingClientRect();api.setBounds({x:rect.x,y:rect.y,width:rect.width,height:rect.height});}
 function renderState(){
  const tab=current.tabs.find(t=>t.id===current.activeId);
- $('#tabs').innerHTML=current.tabs.map(t=>`<div class="tab ${t.id===current.activeId?'active':''}"><button role="tab" aria-selected="${t.id===current.activeId}" data-tab="${t.id}" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</button><button data-close="${t.id}" aria-label="关闭 ${escapeHtml(t.title)}">×</button></div>`).join('');
+ const tabsHtml=current.tabs.map(t=>`<div class="tab ${t.id===current.activeId?'active':''}"><button role="tab" aria-selected="${t.id===current.activeId}" data-tab="${escapeHtml(t.id)}" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</button><button data-close="${escapeHtml(t.id)}" aria-label="关闭 ${escapeHtml(t.title)}">×</button></div>`).join('');
+ if(tabsHtml!==renderedTabs){$('#tabs').innerHTML=tabsHtml;renderedTabs=tabsHtml;}
  $('#connection').textContent=current.connected?(current.transportConnected===false?'编辑器已载入 · 服务断线':'ComfyUI 已连接'):'ComfyUI 未连接';
  $('#endpoint').textContent=current.comfyUrl||'本机绘图环境';
  $('#connect').textContent=current.connected?'检查连接':'连接已有服务';

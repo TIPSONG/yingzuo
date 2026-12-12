@@ -59,6 +59,7 @@ test('LM Studio 探测：API 与模型清单分开，Gemma 动态核对', async 
   assert.equal(r.summary, 'api-ready'); assert.equal(r.app.ok, false);
   assert.equal(findModel(r.models, ['gemma-4']).found, true);
   assert.equal(findModel(null, ['gemma']).found, false);
+  assert.equal(findModel([null, {id: 12}, {id: 'Gemma-4'}], ['gemma']).id, 'Gemma-4');
   const off = await probeLmStudio('http://127.0.0.1:1/v1', {portCheck: async () => ({reachable: false, error: 'x'}), cli: {available: true, path: 'lms'}});
   assert.equal(off.summary, 'app-only');
 });

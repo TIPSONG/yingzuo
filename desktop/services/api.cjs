@@ -9,7 +9,8 @@ const {CredentialStore} = require('../core/credentials.cjs');
 const {redact} = require('../core/logger.cjs');
 const {writeJsonAtomic} = require('../core/fs-atomic.cjs');
 const {parseQueue} = require('../adapters/comfy-http.cjs');
-const {probeComfy, probeLmStudio, findModel} = require('./service-probe.cjs');
+const {probeComfy, probeLmStudio} = require('./service-probe.cjs');
+const {createServiceStatus} = require('./service-status.cjs');
 const {ComfyProcessManager} = require('./comfy-process.cjs');
 const {LmStudioAdapter} = require('./lmstudio.cjs');
 const {collectEnvironmentRecord} = require('./environment-record.cjs');
@@ -23,33 +24,12 @@ function createApi(ctx) {
   const comfy = ctx.comfy ?? new ComfyProcessManager({registryFile: path.join(layout.root, 'services.json'), logsDir: layout.logs, probe: url => probeComfyService(url, {fetchImpl})});
   const lmFor = ctx.lmFactory ?? (() => new LmStudioAdapter({cliPath: configRepo.config.lmstudio.cli, registryFile: path.join(layout.root, 'lmstudio.json')}));
   const lmPort = () => Number(new URL(configRepo.config.lmstudio.url).port || 80);
-  let lastStatus = null;
+  const status = createServiceStatus({configRepo, editor, events, taskService: ctx.taskService, fetchImpl,
+    comfy, lmFor, probeComfy: probeComfyService, probeLmStudio: probeLmService});
+  const serviceStatus = status.read;
   let startGate = () => null;
   const hooks = ctx.taskService?.hooks ?? {activeTasks: () => [], waitForIdle: async () => {}, cancelActive: async () => {}, pauseSubmissions: () => () => {}};
 
-  async function serviceStatus() {
-    const config = configRepo.config;
-    let comfyProbe, lmProbe;
-    try { comfyProbe = await probeComfyService(config.comfy.url, {fetchImpl, editorReady: {ready: editor.connected}}); }
-    catch (e) { comfyProbe = {summary: 'config-error', error: e.message}; }
-    if (comfyProbe.summary === 'ready' || comfyProbe.summary === 'degraded') comfyProbe.ownership = (await comfy.verifyOwned(config.comfy)) ? 'owned' : 'external';
-    if (comfyProbe.summary === 'ready') ctx.taskService?.warmObjectInfo?.().catch?.(() => {}); // RV02：连上即缓存节点定义（落盘），供首次保存识别敏感字段
-    const lm = lmFor();
-    const cli = await lm.detect();
-    try { lmProbe = await probeLmService(config.lmstudio.url, {fetchImpl, cli, includeLoaded: true}); }
-    catch (e) { lmProbe = {summary: 'config-error', error: e.message}; }
-    lmProbe.gemma = findModel(lmProbe.models, ['gemma-4', 'gemma']);
-    let lmOwned = false; try { lmOwned = lm.isServerOwned({port: lmPort()}); } catch { /* Invalid URL remains a settings error. */ }
-    if (lmOwned && Array.isArray(lmProbe.loaded)) {
-      const owned = new Set(lm.registry().ownedInstances ?? []);
-      for (const instance of lmProbe.loaded) instance.owned = owned.has(instance.identifier);
-    }
-    lmProbe.serverOwnership = lmProbe.api?.ok ? (lmOwned ? 'owned' : 'external') : null;
-    const label = {ready: '已就绪', degraded: '已连接（WebSocket 异常）', offline: '未运行', unknown: '状态未确认', 'port-occupied': '端口被占用', 'config-error': '配置错误', 'api-ready': 'API 已就绪', 'app-only': '已安装，API 未启动'};
-    lastStatus = {comfy: comfyProbe, lmstudio: lmProbe, summary: {comfy: label[comfyProbe.summary] ?? comfyProbe.summary, lmstudio: label[lmProbe.summary] ?? lmProbe.summary}};
-    events.emit('services.status', null, lastStatus);
-    return lastStatus;
-  }
   const diskInfo = dir => { try { const s = fs.statfsSync(dir); return {path: dir, freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize}; } catch (e) { return {path: dir, error: e.message}; } };
   const knownLocations = () => {
     const d = configRepo.derived(layout);
@@ -94,7 +74,7 @@ function createApi(ctx) {
       try { foreign = await backendForeignJobs(); } catch (e) { throw new AppError(CODES.INVALID_STATE, `无法确认 ComfyUI 后端队列（${e.message}），为避免影响其他任务已停止操作。`); }
       if (foreign.length) throw new AppError(CODES.INVALID_STATE, `ComfyUI 后端还有 ${foreign.length} 个任务（含其他来源的任务），已阻止。`, {details: {foreign: foreign.length}});
       const r = await fn({owned});
-      serviceStatus().catch(() => {});
+      status.refresh().catch(() => {});
       return r;
     });
   }
@@ -111,10 +91,17 @@ function createApi(ctx) {
     patch?.[group] && Object.entries(patch[group]).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(configRepo.config[group]?.[key])));
   const environmentTasks = () => ctx.taskService?.tasks?.list?.({states: pendingEnvironmentStates, limit: 1}) ?? hooks.activeTasks();
   async function updateSettings(patch) {
-    const save = () => { const result = configRepo.update(patch); logger.info('settings updated', {keys: Object.keys(patch)}); events.emit('settings.changed', null, {}); return result; };
+    const environmentChanged = changesEnvironment(patch);
+    const save = () => {
+      const result = configRepo.update(patch);
+      if (environmentChanged) status.invalidate();
+      logger.info('settings updated', {keys: Object.keys(patch)});
+      events.emit('settings.changed', null, {});
+      return result;
+    };
     // Cosmetic settings remain available. Changing an environment must not redirect
     // active/recoverable jobs, queued snapshots, or an in-flight maintenance operation.
-    if (!changesEnvironment(patch)) return save();
+    if (!environmentChanged) return save();
     const release = locks.environment.tryAcquire('settings-environment');
     if (!release) throw new AppError(CODES.LOCKED, '环境正在操作，请稍后再修改服务配置。');
     let lease;
@@ -143,7 +130,7 @@ function createApi(ctx) {
       try {
         const result = await comfy.ensureRunning(configRepo.config, {onProgress: p => events.emit('services.comfy', null, {phase: 'waiting', summary: p.summary})});
         events.emit('services.comfy', null, {phase: 'ready', ownership: result.ownership});
-        await serviceStatus();
+        await status.refresh();
         return result;
       } catch (error) { events.emit('services.comfy', null, {phase: 'failed', error: error.message}); throw error; }
     }, {owner: 'start-comfy', timeoutMs: 1000}),
@@ -168,16 +155,16 @@ function createApi(ctx) {
       const port = Number(url.port || 80);
       // Re-probe at click time; a stale dashboard must not confer ownership on
       // an external server that started since the previous status refresh.
-      const status = await probeLmService(url.href, {fetchImpl});
+      const lmStatus = await probeLmService(url.href, {fetchImpl});
       const waitReady = async () => { for (let i = 0; i < 30; i++) { try { const r = await probeLmService(url.href, {fetchImpl}); if (r.api?.ok) return true; } catch { /* 未就绪 */ } await new Promise(r => setTimeout(r, 1000)); } return false; };
-      const result = await lm.startServer({apiReachable: !!status.api?.ok, port, waitReady});
-      await serviceStatus(); return result;
+      const result = await lm.startServer({apiReachable: !!lmStatus.api?.ok, port, waitReady});
+      await status.refresh(); return result;
     }),
     'services.stopLmServer': () => withEnvironmentGuard('stop-lm-server', async () => {
       const lm = lmFor();
       if (!lm.isServerOwned({port: lmPort()})) throw new AppError(CODES.NOT_OWNED, 'LM Studio 服务不是本应用当前配置启动的，保持运行。');
       await assertLmStopIdle(); await lm.detect();
-      const r = await lm.stopServer({port: lmPort()}); await serviceStatus(); return r;
+      const r = await lm.stopServer({port: lmPort()}); await status.refresh(); return r;
     }),
     'services.logs': async () => ({comfy: comfy.logTail(), app: logger.tail(200)}),
     // ----- settings -----
@@ -202,7 +189,7 @@ function createApi(ctx) {
       if (result.canceled || !result.filePath) return {cancelled: true};
       const record = await collectEnvironmentRecord({root, configRepo, layout, fetchImpl});
       // 诊断包不含凭据、密文、模型文件；路径中的用户名脱敏。
-      const body = redact({createdAt: new Date().toISOString(), dataRoot, migration, environment: record, services: lastStatus, appLog: logger.tail(500), comfyLog: comfy.logTail(200)});
+      const body = redact({createdAt: new Date().toISOString(), dataRoot, migration, environment: record, services: status.last, appLog: logger.tail(500), comfyLog: comfy.logTail(200)});
       writeJsonAtomic(result.filePath, body);
       return {path: result.filePath};
     },
@@ -261,7 +248,7 @@ function createApi(ctx) {
   return {
     dispatch, methods, hooks, prepareQuit, shutdownOwnedServices, openKnownLocation, credentials, comfy, serviceStatus,
     setStartGate(fn) { startGate = typeof fn === 'function' ? fn : () => null; },
-    lastServiceSummary: () => lastStatus?.summary,
+    lastServiceSummary: () => status.last?.summary,
     start() { serviceStatus().catch(e => logger.warn('initial probe failed', {error: e.message})); },
   };
 }

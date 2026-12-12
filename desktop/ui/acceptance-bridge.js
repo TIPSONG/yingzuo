@@ -105,20 +105,27 @@
     const refreshed = await readWorkspace();
     if (refreshed.ok) for (const listener of statusListeners) listener({...refreshed.state, snapshot: refreshed.snapshot ?? null});
   }
+  let sequence = null, pollTimer, initialInfo;
   async function business(method, args) {
     if (method === 'tasks.pickReference') return pickReference();
+    // 首页和首次事件轮询共用同一个初始快照，不复用手动刷新后的旧游标。
+    if (method === 'maintenance.info' && sequence === null) {
+      initialInfo ??= invoke('api', method, args).then(result => {
+        if (result.ok) sequence = result.data.sequence;
+        return result;
+      }).finally(() => { initialInfo = null; });
+      return initialInfo;
+    }
     const result = await invoke('api', method, args);
     if (result.ok && changesWorkspace.has(method)) await notifyWorkspace();
     return result;
   }
-  let sequence = null, pollTimer;
   async function pollEvents() {
     try {
       if (!listeners.size) return;
       if (sequence === null) {
         const info = await business('maintenance.info', []);
         if (!info.ok) return;
-        sequence = info.data.sequence;
       }
       const result = await business('maintenance.eventsSince', [sequence]);
       if (!result.ok) return;

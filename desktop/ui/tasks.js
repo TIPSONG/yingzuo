@@ -6,7 +6,8 @@ const q = s => document.querySelector(s);
 const {esc, toast, call, swallow, modal} = S;
 const confirmModal = (title, text) => modal(`<h3>${esc(title)}</h3><p>${esc(text)}</p><div class="actions"><button data-x="no">返回</button><button data-x="yes" class="primary">继续</button></div>`, (back, done) => back.addEventListener('click', e => { const button = e.target.closest('[data-x]'); if (button) done(button.dataset.x === 'yes'); }));
 const STATE = {draft: '草稿', queued: '排队中', preparing: '准备中', submitting: '提交中', submitted: '已提交', running: '运行中', reconciling: '核对中', succeeded: '已完成', failed: '失败', cancelled: '已取消', paused: '已暂停', unknown: '状态未知'};
-let tasks = [], queueState = {}, refreshTimer = null, refreshing = false, refreshAgain = false;
+let queueState = {}, refreshTimer = null, pendingList = null, nextMissingCheck = 0;
+const progressViews = new Map();
 const waiters = new Map(); // taskId → resolve（等待终态）
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'unknown']);
 
@@ -175,13 +176,31 @@ function describeError(t) {
   const nodes = (t.error.nodeErrors ?? []).map(n => `节点 ${n.nodeId}${n.nodeType ? `（${n.nodeType}）` : ''}${n.input ? ` · ${n.input}` : ''}：${n.message}`);
   return [t.error.message, t.error.nodeId ? `出错节点 ${t.error.nodeId}${t.error.nodeType ? `（${t.error.nodeType}）` : ''}` : '', ...nodes].filter(Boolean).join('\n');
 }
-function renderQueue() {
+function renderQueueState() {
+  q('#queue-state').textContent = [queueState.paused ? '提交已暂停（重启后未提交的任务默认暂停，确认后点“继续”）。' : '按加入顺序逐个提交。', queueWaitHint(true)].filter(Boolean).join(' ');
+  syncRunBar();
+}
+function updateProgress(id, progress) {
+  const view = progressViews.get(id);
+  if (!view) return;
+  const max = Number(progress?.max);
+  view.hidden = !Number.isFinite(max) || max <= 0;
+  if (view.hidden) return;
+  const bar = view.querySelector('progress');
+  if (bar.max !== max) bar.max = max;
+  const value = Number(progress.value);
+  bar.value = Number.isFinite(value) ? Math.max(0, Math.min(value, max)) : 0;
+  const label = view.querySelector('span'), node = String(progress.node ?? '');
+  const text = `${Math.floor(bar.position * 100)}% · ${bar.value} / ${max}${node ? ' · 节点 ' + node : ''}`;
+  if (label.textContent !== text) label.textContent = text;
+}
+function renderQueue(tasks, progress) {
   const active = tasks.filter(t => !TERMINAL.has(t.state) && t.state !== 'paused').length;
   const badge = q('#queue-badge'); badge.hidden = !active; badge.textContent = active;
-  q('#queue-state').textContent = [queueState.paused ? '提交已暂停（重启后未提交的任务默认暂停，确认后点“继续”）。' : '按加入顺序逐个提交。', queueWaitHint(true)].filter(Boolean).join(' ');
-  q('#queue-list').innerHTML = tasks.length ? tasks.map(t => {
-    const p = t.progress ?? {};
-    const prog = t.state === 'running' && p.max ? `<progress value="${Number(p.value) || 0}" max="${Number(p.max)}"></progress> 节点 ${esc(p.node ?? '')}` : '';
+  const list = q('#queue-list');
+  progressViews.clear();
+  list.innerHTML = tasks.length ? tasks.map(t => {
+    const prog = t.state === 'running' ? '<span class="task-progress" hidden><progress aria-label="当前节点进度"></progress><span></span></span>' : '';
     const btns = [
       ['queued', 'paused', 'preparing', 'submitted', 'running', 'unknown'].includes(t.state) ? `<button data-cancel="${t.id}">${t.state === 'unknown' ? '放弃' : '取消'}</button>` : '',
       ['failed', 'cancelled'].includes(t.state) ? `<button data-retry="${t.id}">重试（原参数）</button>` : '',
@@ -193,21 +212,36 @@ function renderQueue() {
       <div><div><span title="${esc(t.workflowId)}">${t.kind === 'enhance' ? '润色 · ' : ''}${esc(t.workflowTitle || '工作流')}</span> <span class="meta">#${t.seq} · ${esc(new Date(t.timestamps.createdAt).toLocaleString())}${t.retryOf ? ' · 重试' : ''}${t.groupId ? ' · 批量' : ''}${outs ? ` · ${outs} 张图` : ''}</span></div>${prog}${t.state === 'unknown' ? '<div class="err">提交后与 ComfyUI 失去联系，无法确认是否已执行。不会自动重发；可重新核对或放弃。</div>' : ''}<div class="err">${esc(describeError(t))}</div></div>
       <div class="actions">${btns}</div></div>`;
   }).join('') : '<div class="empty-state"><h3>还没有任务</h3><p>在创作页打开工作流并点击「运行」后，任务会出现在这里。</p></div>';
+  tasks.forEach((task, index) => {
+    if (task.state !== 'running') return;
+    progressViews.set(task.id, list.children[index].querySelector('.task-progress'));
+    updateProgress(task.id, progress.get(task.id) ?? task.progress);
+  });
 }
 async function refresh() {
-  if (refreshing) { refreshAgain = true; return; }
-  refreshing = true;
-  try { const r = await call(yz.tasks.list({limit: 200})); tasks = r.tasks; queueState = r.queue; renderQueue(); syncRunBar(); }
+  if (pendingList) { pendingList.retry = true; return; }
+  if (refreshTimer !== null) { clearTimeout(refreshTimer); refreshTimer = null; }
+  // 保留查询期间到达的增量。任务增删或状态变更则重新读取权威列表。
+  pendingList = {progress: new Map(), queue: {}, retry: false};
+  try {
+    const r = await call(yz.tasks.list({limit: 200}));
+    if (pendingList.retry) return;
+    queueState = {...r.queue, ...pendingList.queue};
+    renderQueueState();
+    renderQueue(r.tasks, pendingList.progress);
+    for (const t of r.tasks) if (TERMINAL.has(t.state)) waiters.get(t.id)?.();
+  }
   catch (e) { /* 数据库不可用时 call 已提示 */ }
-  finally { refreshing = false; if (refreshAgain) { refreshAgain = false; scheduleRefresh(); } }
-  for (const t of tasks) if (TERMINAL.has(t.state)) waiters.get(t.id)?.();
+  finally { const retry = pendingList.retry; pendingList = null; if (retry) scheduleRefresh(); }
 }
 function scheduleRefresh() {
+  if (pendingList) { pendingList.retry = true; return; }
   if (refreshTimer !== null) return;
   refreshTimer = setTimeout(() => { refreshTimer = null; refresh(); }, 150);
 }
 q('#queue-list').addEventListener('click', async e => {
   const c = e.target.closest('[data-cancel]'), r = e.target.closest('[data-retry]'), k = e.target.closest('[data-recheck]');
+  if (!c && !r && !k) return;
   try {
     if (c) {
       try { await call(yz.tasks.cancel(c.dataset.cancel), '已请求取消。'); }
@@ -227,12 +261,28 @@ q('#queue-pause').addEventListener('click', () => call(yz.tasks.pause(), '已暂
 q('#queue-resume').addEventListener('click', () => call(yz.tasks.resume(), '已继续。').then(scheduleRefresh, swallow));
 q('#queue-refresh').addEventListener('click', refresh);
 yz.events.subscribe(event => {
-  if (event.type === 'tasks.changed' || event.type === 'tasks.progress') {
-    if (event.type === 'tasks.changed' && TERMINAL.has(event.data?.state)) waiters.get(event.resourceId)?.();
-    if (event.type === 'tasks.changed' && event.data?.state === 'failed') toast(`任务失败：${event.data.error?.message ?? ''}`, true);
+  if (event.type === 'tasks.progress') {
+    const progress = event.data?.progress;
+    // max 为 null 表示切换节点；连接、取消和缓存通知不带 max，保留已显示的进度。
+    if (!progress || !Object.hasOwn(progress, 'max')) return;
+    pendingList?.progress.set(event.resourceId, progress);
+    updateProgress(event.resourceId, progress);
+    // 状态事件可能丢失，也可能是最近 200 条以外的任务。持续收到未知进度时最多每秒核对一次。
+    if (!pendingList && !progressViews.has(event.resourceId) && Date.now() >= nextMissingCheck) {
+      nextMissingCheck = Date.now() + 1000;
+      scheduleRefresh();
+    }
+  }
+  if (event.type === 'tasks.changed') {
+    if (TERMINAL.has(event.data?.state)) waiters.get(event.resourceId)?.();
+    if (event.data?.state === 'failed') toast(`任务失败：${event.data.error?.message ?? ''}`, true);
     scheduleRefresh();
   }
-  if (event.type === 'queue.state') { queueState = {...queueState, ...event.data}; renderQueue(); syncRunBar(); }
+  if (event.type === 'queue.state') {
+    if (pendingList) Object.assign(pendingList.queue, event.data);
+    queueState = {...queueState, ...event.data};
+    renderQueueState();
+  }
 });
 refresh();
 })();

@@ -36,6 +36,10 @@ function installFixture(fx, opts) {
       const plan = opts.updatePlan?.[updates++] ?? {};
       state.maxUpdatesInFlight = Math.max(state.maxUpdatesInFlight, ++updatesInFlight);
       try {
+        if (plan.pause) {
+          await new Promise(resolve => { state.resumeSettingsUpdate = resolve; });
+          delete state.resumeSettingsUpdate;
+        }
         await delay(plan.delayMs ?? opts.updateDelayMs);
         if (plan.fail ?? opts.failUpdate) throw new Error('模拟保存失败');
         merge(fx['settings.get'].config, patch);

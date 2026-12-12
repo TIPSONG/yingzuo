@@ -35,10 +35,14 @@ test('RR07: consecutive saves are serialized even when the second response would
   assert.deepEqual(state, {saved: 'E:\\B', max: 1, submitted: ['E:\\A', 'E:\\B']});
 });
 test('RR07: appearance and path changes during save keep later drafts and latest preview', {skip}, async t => {
-  const page = await open(t, {updateDelayMs: 300, pickDelayMs: 120});
+  // 暂停首次保存，确保后续输入发生在响应重绘之前，避免并发跑 Chrome 时依赖机器速度。
+  const page = await open(t, {updatePlan: [{pause: true}]});
   await edit(page, 'comfy.root', 'E:\\A'); await click(page, '#settings-save');
+  await page.waitForFunction(() => !!window.__yzFixture.resumeSettingsUpdate);
   await edit(page, 'comfy.root', 'E:\\B'); await click(page, '[data-theme-set="light"]');
   await click(page, '[data-pick="comfy.python"]'); await edit(page, 'comfy.python', 'E:\\new-python.exe');
+  assert.equal(await value(page, 'comfy.python'), 'E:\\new-python.exe');
+  await page.evaluate(() => window.__yzFixture.resumeSettingsUpdate());
   await finished(page, 1);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
   await page.waitForFunction(() => window.__yzFixture.completed.includes('settings.pickPath'));

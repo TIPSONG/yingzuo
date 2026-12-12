@@ -15,6 +15,7 @@ const {CredentialStore} = require('../desktop/core/credentials.cjs');
 const {resolveDataRoot, ensureLayout, importLegacy} = require('../desktop/repositories/data-root.cjs');
 const {ConfigRepository, validate, defaults} = require('../desktop/repositories/config-repo.cjs');
 const {Database, MIGRATIONS} = require('../desktop/repositories/database.cjs');
+const {TaskRepository} = require('../desktop/repositories/task-repo.cjs');
 const Store = require('../desktop/workspace-store.cjs');
 // Windows：数据库句柄在后注册的 after 钩子里关闭，删除失败时推迟到进程退出再删。
 const tmp = t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-f-')); t.after(() => { try { fs.rmSync(d, {recursive: true, force: true}); } catch { process.once('exit', () => { try { fs.rmSync(d, {recursive: true, force: true}); } catch { /* 留给系统清理 */ } }); } }); return d; };
@@ -215,6 +216,55 @@ for (const driver of ['better-sqlite3', 'node:sqlite']) {
     assert.deepEqual(db.get('SELECT workflow_title,workflow_id,snapshot_ref,snapshot_hash,input_revision FROM tasks WHERE id = ?', 'old'), {
       workflow_title: null, workflow_id: 'fp_old', snapshot_ref: 'original-ref', snapshot_hash: 'original-hash', input_revision: 6,
     });
+  });
+  test(`SQLite（${driver}）：v2 库补建任务查询索引，保留历史、重复及空的后端 ID`, t => {
+    const file = path.join(tmp(t), 'history.sqlite');
+    const legacy = new Database(file, {driver});
+    let before;
+    try {
+      legacy.migrate(MIGRATIONS.filter(m => m.version <= 2));
+      for (const [seq, promptId] of [[3, 'p'], [9, null], [7, 'p']]) {
+        legacy.run(`INSERT INTO tasks(id,kind,state,workflow_id,workflow_title,snapshot_ref,request_id,client_id,seq,comfy_prompt_id,created_at,updated_at)
+          VALUES(?,'generate',?,'w','原任务','ref',?,'c',?,?,'then','then')`, 't' + seq, promptId ? 'succeeded' : 'queued', 'r' + seq, seq, promptId);
+      }
+      before = new TaskRepository(legacy).list();
+    } finally { legacy.close(); }
+    const readonly = Database.open(file, {driver, readonly: true});
+    try {
+      assert.equal(readonly.get("SELECT name FROM sqlite_schema WHERE name = 'tasks_seq'"), undefined);
+    } finally { readonly.close(); }
+    const db = Database.open(file, {driver});
+    t.after(() => db.close());
+    assert.equal(db.schemaVersion, 2);
+    const schema = db.get('PRAGMA schema_version');
+    const tasks = new TaskRepository(db, {put: () => ({ref: 'ref', hash: 'hash'})});
+
+    // 用仓库实际发出的查询检查执行计划，避免把机器相关的耗时写进测试。
+    const all = db.all.bind(db), plans = [];
+    for (const method of ['get', 'all']) {
+      const query = db[method].bind(db);
+      db[method] = (sql, ...args) => {
+        plans.push(all('EXPLAIN QUERY PLAN ' + sql, ...args).map(r => r.detail).join('\n'));
+        return query(sql, ...args);
+      };
+    }
+    assert.deepEqual(tasks.list(), before);
+    assert.match(plans.at(-1), /INDEX tasks_seq/);
+    assert.doesNotMatch(plans.at(-1), /TEMP B-TREE/);
+    assert.equal(tasks.byPromptId('p').id, 't3');
+    assert.match(plans.at(-1), /SEARCH tasks USING INDEX tasks_prompt_id/);
+    assert.deepEqual(tasks.knownBackendPromptIds([{promptId: 'p'}, {promptId: 'new', requestId: 'r9'}]), new Set(['p', 'new']));
+    assert.match(plans.at(-1), /SEARCH tasks USING (?:COVERING )?INDEX tasks_prompt_id/);
+    assert.equal(tasks.nextQueued().id, 't9');
+    plans.length = 0;
+    assert.equal(tasks.create({workflowId: 'w', clientId: 'c', snapshot: {}}).seq, 10);
+    assert.ok(plans.some(plan => /INDEX tasks_seq/.test(plan)));
+    assert.equal(tasks.nextQueued().id, 't9');
+    const reopened = Database.open(file, {driver});
+    try {
+      assert.equal(reopened.readonly, false);
+      assert.deepEqual(reopened.get('PRAGMA schema_version'), schema);
+    } finally { reopened.close(); }
   });
   test(`SQLite（${driver}）：迁移、事务回滚、嵌套保存点、一致性备份、未来版本拒绝`, t => {
     const d = tmp(t), file = path.join(d, 'y.sqlite');
