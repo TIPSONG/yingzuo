@@ -8,6 +8,7 @@ async function gallery(t, options = {}) {
   await page.evaluateOnNewDocument(() => {
     const original = window.yingzuo;
     window.waiting = [];
+    const thumbs = window.largeThumbs = {ids: [], active: 0, peak: 0};
     window.largeBoard = false;
     let favoriteCount = 61;
     const ok = data => ({ok: true, data});
@@ -16,9 +17,13 @@ async function gallery(t, options = {}) {
         if (window.holdDetail === id) await new Promise(r => window.waiting.push(r));
         return original.assets.get(id);
       },
-      list: async ({query, offset}) => {
+      list: async ({query, offset, limit}) => {
         const result = await original.assets.list({query, offset});
         const items = result.data.items;
+        if (query === 'large') {
+          const cards = Array.from({length: Math.min(limit, 61 - offset)}, (_, i) => ({...items[0], id: 'grid-' + (offset + i + 1)}));
+          return ok({items: cards, total: 61, nextOffset: offset ? null : 60});
+        }
         if (query === 'hold' || offset > 0) {
           await new Promise(r => window.waiting.push(r));
           return ok({items: [items[2]], total: 2, nextOffset: null});
@@ -39,7 +44,15 @@ async function gallery(t, options = {}) {
         const cells = items.map((f, i) => ({id: f.id, x: 0, y: i * 44, width: layout.width, height: 44}));
         return ok({items, total: favoriteCount, layout: {cells, height: cells.length * 44}});
       },
-      thumbnail: (id, opts) => original.assets.thumbnail(window.largeBoard && id.startsWith('favorite:') ? 'asset-1' : id, opts),
+      thumbnail: async (id, opts) => {
+        if (!id.startsWith('grid-') && !(window.largeBoard && id.startsWith('favorite:'))) return original.assets.thumbnail(id, opts);
+        thumbs.ids.push(id);
+        thumbs.peak = Math.max(thumbs.peak, ++thumbs.active);
+        try {
+          if (window.holdThumbs) await new Promise(r => window.waiting.push(r));
+          return await original.assets.thumbnail('asset-1', opts);
+        } finally { thumbs.active--; }
+      },
       unfavorite: async () => { favoriteCount--; return ok({trashed: 'recycle'}); },
       favorite: async () => ok({duplicate: false}),
     };
@@ -61,6 +74,68 @@ async function search(page, text, submit = true) {
 const count = page => page.$eval('#as-count', el => el.textContent);
 const ids = page => page.$$eval('#as-grid [data-asset]', els => els.map(el => el.dataset.asset));
 const release = page => page.evaluate(() => window.waiting.shift()());
+
+test('gallery prioritizes the viewport, skips distant rows and observes appended cards once', {skip}, async t => {
+  const {page, shots} = await gallery(t);
+  await page.setViewport({width: 960, height: 700});
+  await search(page, 'large');
+  await page.waitForFunction(() => document.querySelector('[data-thumb="grid-1"] img') && !window.largeThumbs.active);
+  const first = await page.evaluate(() => window.largeThumbs);
+  t.diagnostic('960x700 initial thumbnails: ' + first.ids.length + '/60, peak in flight: ' + first.peak);
+  assert.equal((await ids(page)).length, 60);
+  assert.equal(first.peak, 2);
+  assert.ok(first.ids.length < 20);
+  await page.$eval('#page-assets', el => { el.scrollTop = el.scrollHeight; });
+  await page.waitForSelector('[data-thumb="grid-60"] img');
+  await page.click('#as-more');
+  await page.waitForSelector('[data-thumb="grid-61"] img');
+  assert.equal(await page.evaluate(() => window.largeThumbs.ids.includes('grid-30')), false);
+  await page.$eval('[data-asset="grid-30"]', el => el.scrollIntoView());
+  await page.waitForSelector('[data-thumb="grid-30"] img');
+  await page.$eval('#page-assets', el => { el.scrollTop = 0; });
+  await page.waitForFunction(() => !window.largeThumbs.active);
+  const final = await page.evaluate(() => window.largeThumbs);
+  assert.equal(new Set(final.ids).size, final.ids.length);
+  assert.equal(final.peak, 2);
+  await shots.assertNoErrors(page);
+});
+
+test('switching to favorites discards queued gallery work and reuses the active thumbnail slots', {skip}, async t => {
+  const {page, shots} = await gallery(t);
+  await page.evaluate(() => { window.largeBoard = window.holdThumbs = true; });
+  await search(page, 'large');
+  await page.waitForFunction(() => window.waiting.length === 2);
+  await page.click('#as-tab-fav');
+  await page.waitForSelector('[data-cell="60"]');
+  await page.evaluate(() => { window.holdThumbs = false; window.waiting.splice(0).forEach(r => r()); });
+  await page.waitForFunction(() => document.querySelector('[data-cell="1"] img') && !window.largeThumbs.active);
+  const result = await page.evaluate(() => window.largeThumbs);
+  assert.equal(result.peak, 2);
+  assert.equal(result.ids.filter(id => id.startsWith('grid-')).length, 2);
+  assert.equal(result.ids.includes('favorite:60'), false);
+  assert.equal(await page.$('#as-grid .asset-card'), null);
+  await page.$eval('#page-assets', el => { el.scrollTop = el.scrollHeight; });
+  await page.waitForSelector('[data-cell="60"] img');
+  await shots.assertNoErrors(page);
+});
+
+test('leaving the gallery drops queued work and cards, then reopens the same search', {skip}, async t => {
+  const {page, shots} = await gallery(t);
+  await page.evaluate(() => { window.holdThumbs = true; });
+  await search(page, 'large');
+  await page.waitForFunction(() => window.waiting.length === 2);
+  // 连接成功等代码路径会直接切页，不经过导航栏点击。
+  await page.evaluate(() => window.yzShell.showPage('home'));
+  await page.evaluate(() => { window.holdThumbs = false; window.waiting.splice(0).forEach(r => r()); });
+  await shots.waitReady(page, 'home');
+  assert.equal(await page.evaluate(() => window.largeThumbs.ids.length), 2);
+  assert.deepEqual(await ids(page), []);
+  await page.click('#nav [data-page="assets"]');
+  await page.waitForSelector('[data-thumb="grid-1"] img');
+  assert.equal(await page.$eval('#as-q', input => input.value), 'large');
+  assert.equal((await ids(page)).length, 60);
+  await shots.assertNoErrors(page);
+});
 
 test('gallery ignores stale search, deduplicates load-more clicks, and keeps the active tab count', {skip}, async t => {
   const {page} = await gallery(t);

@@ -107,7 +107,7 @@ async function probeLmStudio(baseUrl, {fetchImpl = fetch, portCheck = checkPort,
 /** 在给定模型清单中核对 Gemma 模型标识（动态核对，不硬编码“就绪”）。 */
 function findModel(models, expectedIds) {
   if (!Array.isArray(models)) return {found: false, reason: 'API 未运行，无法核对模型。'};
-  const hit = models.find(m => expectedIds.some(id => m.id === id || m.id?.toLowerCase().includes(id.toLowerCase())));
+  const hit = models.find(m => typeof m?.id === 'string' && expectedIds.some(id => m.id.toLowerCase().includes(id.toLowerCase())));
   return hit ? {found: true, id: hit.id} : {found: false, reason: `API 模型清单中没有 ${expectedIds.join(' / ')}。`};
 }
 module.exports = {checkPort, probeComfy, probeLmStudio, looksLikeComfy, findModel, checkWebSocket};

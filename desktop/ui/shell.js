@@ -4,7 +4,7 @@
 const desk = window.yingzuoDesktop, yz = window.yingzuo;
 const q = s => document.querySelector(s), qa = s => [...document.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-let page = 'home', startOpen = false, modalCount = 0, settings = null, lastSequence = 0, statusRequest = null;
+let page = 'home', startOpen = false, modalCount = 0, settings = null, lastSequence = null, statusRequest = null;
 function toast(message, error = false) { const t = q('#toast'); t.textContent = message; t.classList.toggle('error', error); t.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, error ? 9000 : 4000); }
 async function call(promise, okMessage) {
   const r = await promise;
@@ -46,6 +46,7 @@ function showPage(next) {
   for (const p of qa('.page')) p.hidden = p.id !== `page-${next}`;
   for (const b of qa('#nav .nav')) b.classList.toggle('active', b.dataset.page === next);
   syncOverlay();
+  document.dispatchEvent(new Event('yingzuo-page'));
   if (next === 'home') refreshHome();
   if (next === 'services') refreshServices();
   if (next === 'settings') loadSettings();
@@ -55,6 +56,21 @@ q('#preview').addEventListener('click', () => { closeStart(); showPage('create')
 q('#templates').addEventListener('click', e => { if (e.target.closest('[data-template]')) { closeStart(); showPage('create'); } });
 
 /* ---------- 服务卡片 ---------- */
+// 只替换内容变化的区域，保留相邻卡片的焦点、选区和操作状态。
+const rendered = new WeakMap(), busyServices = new Set();
+let lastStatus = null, statusSequence = 0, infoRequest = null;
+function renderHtml(selector, html) {
+  const el = q(selector);
+  if (rendered.get(el) === html) return;
+  rendered.set(el, html);
+  el.hidden = !html;
+  el.innerHTML = html;
+  if (busyServices.size) for (const b of el.querySelectorAll('[data-svc]')) b.disabled = busyServices.has(b.dataset.svc);
+}
+function setServiceBusy(op, busy) {
+  if (busy) busyServices.add(op); else busyServices.delete(op);
+  for (const b of qa('[data-svc]')) if (b.dataset.svc === op) b.disabled = busy;
+}
 const badge = (text, kind) => `<span class="badge ${kind}">${esc(text)}</span>`;
 function comfyCard(c, detailed) {
   if (!c) return '';
@@ -70,11 +86,11 @@ function comfyCard(c, detailed) {
   if (detailed && c.identity?.devices) rows.push(['设备', c.identity.devices.map(d => `${d.name}`).join('；')]);
   if (c.error) rows.push(['错误', c.error]);
   const running = c.summary === 'ready' || c.summary === 'degraded';
-  return `<div class="card"><h3>ComfyUI ${badge(label, kind)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions">
+  return `<h3>ComfyUI ${badge(label, kind)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions">
     ${c.summary === 'offline' ? '<button data-svc="startComfy">启动 ComfyUI</button>' : ''}
     ${running ? '<button data-svc="connect">连接编辑器</button>' : ''}
     ${running ? '<button data-svc="freeComfyMemory">释放显存</button>' : ''}
-    ${c.ownership === 'owned' ? '<button data-svc="stopComfy">停止（本应用启动的实例）</button>' : ''}</div></div>`;
+    ${c.ownership === 'owned' ? '<button data-svc="stopComfy">停止（本应用启动的实例）</button>' : ''}</div>`;
 }
 function lmCard(l) {
   if (!l) return '';
@@ -83,20 +99,27 @@ function lmCard(l) {
   const loaded = Array.isArray(l.loaded) ? (l.loaded.length ? l.loaded.map(m => `${m.identifier}${m.owned ? '（本应用）' : ''}`).join('；') : '无') : l.loaded?.error ?? 'API 未就绪';
   const cliLabel = l.app?.version ? `已找到（${l.app.version}）` : '已找到';
   const rows = [['应用 / CLI', l.app?.ok ? cliLabel : l.app?.error], ['API', l.api?.ok ? `${l.url} 可用` : l.api?.error], ['可用模型', l.models ? `${l.models.length} 个` : '—'], ['Gemma', l.gemma?.found ? l.gemma.id : l.gemma?.reason], ['已加载实例', loaded], ['服务归属', l.serverOwnership === 'owned' ? '本应用启动' : l.serverOwnership === 'external' ? '外部' : '—']];
-  return `<div class="card"><h3>LM Studio ${badge(label, kind)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions">
+  return `<h3>LM Studio ${badge(label, kind)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions">
     ${!l.api?.ok && l.app?.ok ? '<button data-svc="startLmServer">启动 API 服务</button>' : ''}
     ${!l.app?.ok ? '<span class="muted">未找到 lms CLI：请手动打开 LM Studio 并在 Developer 页面启动 Server，或在设置中填写 CLI 路径。</span>' : ''}
-    ${l.serverOwnership === 'owned' ? '<button data-svc="stopLmServer">停止 API 服务</button>' : ''}</div><p class="muted">显存由润色节点的 release_vram 选项释放，只影响本次调用加载的实例；映作不会卸载你的其他聊天模型。</p></div>`;
+    ${l.serverOwnership === 'owned' ? '<button data-svc="stopLmServer">停止 API 服务</button>' : ''}</div><p class="muted">显存由润色节点的 release_vram 选项释放，只影响本次调用加载的实例；映作不会卸载你的其他聊天模型。</p>`;
 }
-function renderServices(s) {
-  q('#service-cards').innerHTML = comfyCard(s.comfy) + lmCard(s.lmstudio);
-  if (page === 'services') q('#service-detail').innerHTML = comfyCard(s.comfy, true) + lmCard(s.lmstudio);
+function renderServices(s, sequence = s.sequence) {
+  // WebUI 轮询的事件可能晚于更新的请求结果。
+  if (sequence != null && sequence < statusSequence) return lastStatus;
+  statusSequence = sequence ?? statusSequence;
+  lastStatus = s;
+  const lm = lmCard(s.lmstudio);
+  renderHtml('#home-comfy', comfyCard(s.comfy));
+  renderHtml('#home-lm', lm);
+  if (page === 'services') {
+    renderHtml('#detail-comfy', comfyCard(s.comfy, true));
+    renderHtml('#detail-lm', lm);
+  }
+  return s;
 }
 function refreshStatus() {
-  if (!statusRequest) statusRequest = call(yz.services.status()).then(state => {
-    renderServices(state);
-    return state;
-  }).catch(swallow).finally(() => { statusRequest = null; });
+  if (!statusRequest) statusRequest = call(yz.services.status()).then(renderServices).catch(swallow).finally(() => { statusRequest = null; });
   return statusRequest;
 }
 async function refreshAfterStop() {
@@ -106,7 +129,9 @@ async function refreshAfterStop() {
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-svc]'); if (!b) return;
-  const op = b.dataset.svc; b.disabled = true;
+  const op = b.dataset.svc;
+  if (busyServices.has(op)) return;
+  setServiceBusy(op, true);
   let stopped = false;
   try {
     if (op === 'connect') { await run(() => desk.connect(), '真实 ComfyUI 已连接。'); showPage('create'); return; }
@@ -124,19 +149,29 @@ document.addEventListener('click', async e => {
     await call(yz.services[op](), {startComfy: d => d.started ? 'ComfyUI 已启动并就绪。' : '已有 ComfyUI 服务在运行，直接使用。', stopComfy: '已停止本应用启动的 ComfyUI。', freeComfyMemory: '已请求释放显存。', startLmServer: d => d.started ? 'LM Studio API 已启动。' : 'LM Studio API 原本就在运行。', stopLmServer: '已停止 LM Studio API。'}[op]);
     stopped = op === 'stopComfy';
   } catch (err) { swallow(err); }
-  finally { b.disabled = false; if (stopped) refreshAfterStop(); else refreshStatus(); }
+  finally { setServiceBusy(op, false); if (stopped) refreshAfterStop(); else refreshStatus(); }
 });
 
 /* ---------- 首页 ---------- */
+function renderRecentTabs() {
+  renderHtml('#recent-tabs', (current.tabs || []).map(t => `<div class="row"><span>${esc(t.title)} <span class="muted">· ${t.mode === 'parameters' ? '表单' : t.mode === 'app' ? 'App Mode' : '节点'} · 版本 ${t.revision ?? 0}</span></span><button data-open-tab="${esc(t.id)}">打开</button></div>`).join('') || '<p class="muted">还没有工作副本。</p>');
+}
+document.addEventListener('yingzuo-editor-state', () => {
+  if (page === 'home') renderRecentTabs();
+  if (lastStatus && (page === 'home' || page === 'services')) renderServices(lastStatus);
+});
 async function refreshHome() {
   refreshStatus();
-  q('#recent-tabs').innerHTML = (current.tabs || []).map(t => `<div class="row"><span>${esc(t.title)} <span class="muted">· ${t.mode === 'parameters' ? '表单' : t.mode === 'app' ? 'App Mode' : '节点'} · 版本 ${t.revision ?? 0}</span></span><button data-open-tab="${esc(t.id)}">打开</button></div>`).join('') || '<p class="muted">还没有工作副本。</p>';
+  renderRecentTabs();
+  if (infoRequest) return;
   try {
-    const info = await call(yz.maintenance.info());
-    const disk = info.disk.map(d => d.freeBytes != null ? `${d.path}：可用 ${(d.freeBytes / 2 ** 30).toFixed(1)} GB` : `${d.path}：${d.error}`).join('<br>');
+    infoRequest = call(yz.maintenance.info());
+    const info = await infoRequest;
+    lastSequence ??= info.sequence;
+    const disk = info.disk.map(d => esc(d.freeBytes != null ? `${d.path}：可用 ${(d.freeBytes / 2 ** 30).toFixed(1)} GB` : `${d.path}：${d.error}`)).join('<br>');
     const mig = info.migration ? {imported: '已从旧 .local 导入（源文件保留）', 'already-imported': '旧数据此前已导入', 'nothing-to-import': '无旧数据', failed: `旧数据导入失败：${info.migration.error}`}[info.migration.status] : '—';
-    q('#data-info').innerHTML = `<div class="row"><span>数据目录（${esc(info.dataRoot.mode)}）：${esc(info.dataRoot.root)}</span><button data-open-loc="data">打开</button></div><div class="row"><span>${disk}</span></div><div class="row"><span>迁移：${esc(mig)}</span></div>`;
-  } catch (e) { swallow(e); }
+    renderHtml('#data-info', `<div class="row"><span>数据目录（${esc(info.dataRoot.mode)}）：${esc(info.dataRoot.root)}</span><button data-open-loc="data">打开</button></div><div class="row"><span>${disk}</span></div><div class="row"><span>迁移：${esc(mig)}</span></div>`);
+  } catch (e) { swallow(e); } finally { infoRequest = null; }
 }
 q('#home-refresh').addEventListener('click', refreshHome);
 document.addEventListener('click', e => {
@@ -199,6 +234,7 @@ q('#rename').addEventListener('click', async () => {
 
 /* ---------- 服务与日志 ---------- */
 async function refreshServices() {
+  if (lastStatus) renderServices(lastStatus);
   refreshStatus();
   try {
     const logs = await call(yz.services.logs());
@@ -463,14 +499,16 @@ q('#credentials').addEventListener('click', async e => {
 });
 q('#import-alpha').addEventListener('click', () => call(yz.maintenance.importAlphaDrafts(), d => d.cancelled ? '已取消。' : `已导入 ${d.tabs} 个 A 测标签草稿${d.needReselect.length ? `；${d.needReselect.length} 个标签的参考图需要重新选择` : ''}。`).catch(swallow));
 
-/* ---------- 事件：先读快照再订阅，检测序号间隙 ---------- */
+/* ---------- 事件：订阅后用首页快照补齐初始序号，防止迟到的快照回退游标 ---------- */
 yz.events.subscribe(event => {
-  if (lastSequence && event.sequence !== lastSequence + 1) refreshStatus(); // 有间隙：重新同步
-  lastSequence = event.sequence;
-  if (event.type === 'services.status') renderServices(event.data);
+  if (event.sequence != null) {
+    if (lastSequence != null && event.sequence <= lastSequence) return;
+    if (lastSequence != null && event.sequence !== lastSequence + 1 && event.type !== 'services.status') refreshStatus();
+    lastSequence = event.sequence;
+  }
+  if (event.type === 'services.status') renderServices(event.data, event.sequence);
   if (event.type === 'services.comfy' && event.data.phase === 'failed') toast(`ComfyUI 启动失败：${event.data.error}`, true);
 });
-yz.maintenance.info().then(r => { if (r.ok) lastSequence = r.data.sequence; });
 window.yzShell = {toast, call, swallow, modal, esc, showPage, get page() { return page; }, get createOverlayOpen() { return createOverlayOpen(); }};
 loadSettings();
 showPage('home');

@@ -6,28 +6,60 @@ const q = s => document.querySelector(s);
 const {esc, toast, call, swallow, modal} = S;
 const size = b => b == null ? '' : b > 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`;
 const PAGE_SIZE = 60;
+// 后端文件池有两个 worker。旧页面的在途请求也占用名额，避免快速切页时堆积任务。
+const THUMB_CONCURRENCY = 2;
 let tab = 'all', revision = 0, nextOffset = null, boardOffset = 0, viewerRequest = 0;
-let searchTimer, resizeTimer;
-const thumbCache = new Map();
-async function thumb(id, px = 256) {
-  const k = `${id}:${px}`;
-  if (!thumbCache.has(k)) thumbCache.set(k, yz.assets.thumbnail(id, {size: px}).then(r => r?.ok ? r.data.dataUrl : null, () => null));
-  return thumbCache.get(k);
+let searchTimer, resizeTimer, thumbObserver, thumbsInFlight = 0;
+const pendingThumbs = new Set(), boardThumbs = new Map();
+async function thumb(id, px) {
+  try {
+    const r = await yz.assets.thumbnail(id, {size: px});
+    return r?.ok ? r.data.dataUrl : null;
+  } catch { return null; }
 }
-async function fillThumbs(root, selector, px, request) {
-  for (const el of root.querySelectorAll(selector)) {
-    if (request !== revision) return;
-    if (el.dataset.requested) continue;
-    el.dataset.requested = 'true';
-    const url = await thumb(el.dataset.thumb ?? el.dataset.favThumb, px);
-    if (request !== revision || !el.isConnected) return;
-    if (url) {
-      const image = new Image();
-      image.alt = '';
-      image.src = url;
-      el.replaceChildren(image);
-    } else el.textContent = '无缩略图';
+// 只有收藏板会在调整窗口大小时重建同一页，普通卡片已持有图片，查看器大图随关闭释放。
+async function boardThumb(id) {
+  if (!boardThumbs.has(id)) boardThumbs.set(id, thumb(id, 512));
+  const loading = boardThumbs.get(id), url = await loading;
+  if (!url && boardThumbs.get(id) === loading) boardThumbs.delete(id);
+  return url;
+}
+async function fillThumb(el, request) {
+  const url = await (el.dataset.thumb ? thumb(el.dataset.thumb, 256) : boardThumb(el.dataset.favThumb));
+  if (request !== revision || S.page !== 'assets' || !el.isConnected) return;
+  if (!url) { el.textContent = '无缩略图'; return; }
+  const image = new Image();
+  image.alt = '';
+  image.src = url;
+  el.replaceChildren(image);
+}
+function pumpThumbs() {
+  while (pendingThumbs.size && thumbsInFlight < THUMB_CONCURRENCY && S.page === 'assets') {
+    const [el] = pendingThumbs;
+    pendingThumbs.delete(el);
+    thumbObserver.unobserve(el);
+    thumbsInFlight++;
+    fillThumb(el, revision).finally(() => { thumbsInFlight--; pumpThumbs(); });
   }
+}
+function resetListing(refresh = true) {
+  thumbObserver?.disconnect();
+  thumbObserver = null;
+  pendingThumbs.clear();
+  if (refresh) boardThumbs.clear();
+  return ++revision;
+}
+function beginListing(refresh = true) {
+  const request = resetListing(refresh);
+  thumbObserver = new IntersectionObserver(entries => {
+    if (request !== revision) return;
+    for (const {target, isIntersecting} of entries) {
+      if (isIntersecting) pendingThumbs.add(target);
+      else pendingThumbs.delete(target);
+    }
+    pumpThumbs();
+  }, {root: q('#page-assets'), rootMargin: '200px 0px'});
+  return request;
 }
 function assetCard(a) {
   const details = [a.width && a.height ? `${a.width}×${a.height}` : '', a.taskId ? '任务' : ''].filter(Boolean).join(' · ');
@@ -35,9 +67,8 @@ function assetCard(a) {
 }
 function startSearch(delayed = false) {
   clearTimeout(searchTimer);
-  const request = ++revision;
+  const request = beginListing();
   nextOffset = null;
-  thumbCache.clear();
   q('#as-grid').replaceChildren();
   q('#as-grid').setAttribute('aria-busy', 'true');
   q('#as-count').textContent = '正在读取作品…';
@@ -56,14 +87,17 @@ async function loadAll(request, offset = 0) {
     if (request !== revision) return;
     nextOffset = r.nextOffset;
     q('#as-count').textContent = query ? `找到 ${r.total} 张` : `共 ${r.total} 张`;
-    const retry = grid.querySelector('.err');
-    retry?.remove();
+    if (grid.lastElementChild?.matches('.err')) grid.lastElementChild.remove();
+    const start = grid.childElementCount;
     grid.insertAdjacentHTML('beforeend', r.items.map(assetCard).join(''));
+    for (let i = start; i < grid.childElementCount; i++) {
+      const el = grid.children[i].querySelector('[data-thumb]');
+      if (el) thumbObserver.observe(el);
+    }
     if (!grid.childElementCount) grid.innerHTML = query
       ? '<div class="empty-state"><h3>没有匹配的作品</h3><button data-clear-search>清除搜索</button></div>'
       : '<div class="empty-state"><h3>还没有作品</h3><p>点击“扫描输出目录”，或在创作页运行任务后自动出现。</p></div>';
     more.hidden = nextOffset == null;
-    fillThumbs(grid, '[data-thumb]', 256, request);
   } catch (e) {
     if (request === revision) {
       grid.querySelector('.err')?.remove();
@@ -75,10 +109,9 @@ async function loadAll(request, offset = 0) {
   }
 }
 async function loadBoard(offset = boardOffset, refresh = true) {
-  const request = ++revision, board = q('#as-board');
+  const request = beginListing(refresh), board = q('#as-board');
   boardOffset = offset;
   const prev = q('#as-fav-prev'), next = q('#as-fav-next');
-  if (refresh) thumbCache.clear();
   board.setAttribute('aria-busy', 'true');
   prev.disabled = next.disabled = true;
   try {
@@ -106,8 +139,9 @@ async function loadBoard(offset = boardOffset, refresh = true) {
     for (const [i, el] of [...board.children].entries()) {
       const c = cells[i];
       if (c) Object.assign(el.style, {left: `${c.x}px`, top: `${c.y}px`, width: `${c.width}px`, height: `${c.height}px`});
+      const preview = el.querySelector('[data-fav-thumb]');
+      if (preview) thumbObserver.observe(preview);
     }
-    await fillThumbs(board, '[data-fav-thumb]', 512, request);
   } catch (e) {
     if (request === revision) {
       board.innerHTML = `<p class="err">${esc(e.message)}</p>`;
@@ -120,6 +154,7 @@ async function loadBoard(offset = boardOffset, refresh = true) {
 function show(which) {
   clearTimeout(searchTimer);
   clearTimeout(resizeTimer);
+  if (tab !== which) q(tab === 'all' ? '#as-grid' : '#as-board').replaceChildren();
   tab = which;
   for (const id of ['all', 'fav']) {
     const button = q(`#as-tab-${id}`);
@@ -224,7 +259,7 @@ q('#as-board').addEventListener('click', async e => {
     try {
       const r = await call(yz.assets.unfavorite(b.dataset.unfav));
       toast(r.trashed ? '已取消收藏（文件移到回收区）。' : '已移除收藏记录。');
-      if (tab === 'fav') loadBoard();
+      if (S.page === 'assets' && tab === 'fav') loadBoard();
     } catch (er) { b.disabled = false; swallow(er); }
     return;
   }
@@ -237,12 +272,21 @@ q('#as-scan').addEventListener('click', async e => {
     const r = await call(yz.assets.scan());
     toast(`扫描完成：索引 ${r.indexed}，标记丢失 ${r.missing}${r.errors?.length ? `，${r.errors.length} 个文件读取失败` : ''}。`);
     yz.assets.watch().catch(() => {});
-    show(tab);
+    if (S.page === 'assets') show(tab);
   } catch (err) { swallow(err); } finally { button.disabled = false; }
 });
 q('#as-open-output').addEventListener('click', () => call(yz.assets.openLocation('output')).catch(swallow));
 q('#as-open-fav').addEventListener('click', () => call(yz.assets.openLocation('favorites')).catch(swallow));
-q('#nav').addEventListener('click', e => { if (e.target.closest('[data-page="assets"]')) show(tab).catch(swallow); });
+document.addEventListener('yingzuo-page', () => {
+  if (S.page === 'assets') return show(tab).catch(swallow);
+  if (!thumbObserver) return;
+  // 再次进入时会重读列表。保留搜索词和收藏页码，释放隐藏的卡片及图片。
+  clearTimeout(searchTimer);
+  clearTimeout(resizeTimer);
+  resetListing();
+  q('#as-grid').replaceChildren();
+  q('#as-board').replaceChildren();
+});
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { if (S.page === 'assets' && tab === 'fav') loadBoard(boardOffset, false); }, 120);

@@ -62,6 +62,13 @@ const MIGRATIONS = [
   `},
 ];
 
+// 只加速查询的非唯一索引按需补建，保持 user_version 兼容旧版回退。
+// tasks_state 以 state 开头，无法直接按全局 seq 取最近任务或分配下一个序号。
+const QUERY_INDEXES = `
+  CREATE INDEX IF NOT EXISTS tasks_seq ON tasks(seq DESC);
+  CREATE INDEX IF NOT EXISTS tasks_prompt_id ON tasks(comfy_prompt_id) WHERE comfy_prompt_id IS NOT NULL;
+`;
+
 class Database {
   constructor(file, {driver, readonly = false, now = () => new Date().toISOString()} = {}) {
     this.file = file; this.now = now; this.readonly = readonly;
@@ -81,7 +88,10 @@ class Database {
       const check = db.get('PRAGMA quick_check');
       const value = check && Object.values(check)[0];
       if (value !== 'ok') throw new Error(`quick_check: ${value}`);
-      if (!options.readonly) db.migrate();
+      if (!options.readonly) {
+        db.migrate();
+        db.exec(QUERY_INDEXES);
+      }
       return db;
     } catch (error) {
       try { db?.close(); } catch { /* 忽略 */ }
