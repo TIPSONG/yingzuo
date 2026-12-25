@@ -10,7 +10,8 @@ const {toIpcError} = require('../desktop/core/errors.cjs');
 
 const token = 'unpublished_token_for_freevideo_tests';
 function fixture(t, extra = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), '映作 视频测试 & '));
+  // Windows 的 TEMP 可能带有短路径或目录别名。正常安装用真实目录，链接拒绝用例另行构造。
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '映作 视频测试 & '));
   t.after(() => fs.rmSync(root, {recursive: true, force: true, maxRetries: 3}));
   const write = (name, content = '') => {
     const file = path.join(root, name);
