@@ -85,13 +85,21 @@ function createApi(ctx) {
     let jobs; try { jobs = await backendForeignJobs(); } catch { throw new AppError(CODES.INVALID_STATE, '无法确认绘图后端队列，LM Studio API 保持运行。'); }
     if (jobs.length) throw new AppError(CODES.INVALID_STATE, '绘图后端仍有任务可能使用润色模型，LM Studio API 保持运行。');
   }
-  const pickable = new Set(['comfy.root', 'comfy.python', 'comfy.workflowsDir', 'comfy.outputDir', 'comfy.inputDir', 'lmstudio.cli', 'paths.favorites', 'paths.downloads', 'paths.backups', 'gemma.patchFile']);
+  const pickable = new Set(['comfy.root', 'comfy.python', 'comfy.workflowsDir', 'comfy.outputDir', 'comfy.inputDir', 'lmstudio.cli', 'freevideo.root', 'paths.favorites', 'paths.downloads', 'paths.backups', 'gemma.patchFile']);
   const pendingEnvironmentStates = ['queued', 'paused', 'preparing', 'submitting', 'submitted', 'running', 'reconciling', 'unknown'];
-  const changesEnvironment = patch => ['comfy', 'lmstudio', 'gemma'].some(group =>
+  const changesEnvironment = patch => ['comfy', 'lmstudio', 'gemma', 'freevideo'].some(group =>
     patch?.[group] && Object.entries(patch[group]).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(configRepo.config[group]?.[key])));
   const environmentTasks = () => ctx.taskService?.tasks?.list?.({states: pendingEnvironmentStates, limit: 1}) ?? hooks.activeTasks();
+  const video = require('./video-api.cjs').createVideoApi(ctx, {withEnvironmentGuard, gate: () => startGate()});
   async function updateSettings(patch) {
     const environmentChanged = changesEnvironment(patch);
+    if (patch?.freevideo && ctx.acceptance) throw new AppError(CODES.FORBIDDEN, '请在桌面版配置 FreeVideo。');
+    if (patch?.freevideo && Object.hasOwn(patch.freevideo, 'root') && patch.freevideo.root !== configRepo.config.freevideo?.root) {
+      if (video.owned()) throw new AppError(CODES.INVALID_STATE, '请先停止映作启动的 FreeVideo，再切换安装目录。');
+      // 更换安装时不把旧目录的自动启动权限带给新目录。
+      if (!patch.freevideo.root || !Object.hasOwn(patch.freevideo, 'autoStart'))
+        patch = {...patch, freevideo: {...patch.freevideo, autoStart: false}};
+    }
     const save = () => {
       const result = configRepo.update(patch);
       if (environmentChanged) status.invalidate();
@@ -119,8 +127,9 @@ function createApi(ctx) {
   }
 
   const methods = {
+    ...video.methods,
     // ----- assets（A01–A08，见 assets-api.cjs）-----
-    ...createAssetsMethods({electron, layout, configRepo, getWindow, logger, db: ctx.db}),
+    ...createAssetsMethods({electron, layout, configRepo, getWindow, logger, db: ctx.db, freevideo: ctx.taskService?.freevideo}),
     // ----- services -----
     'services.status': serviceStatus,
     'services.startComfy': () => locks.environment.run(async () => {
@@ -231,8 +240,12 @@ function createApi(ctx) {
     return withEnvironmentGuard('quit-services', async () => {
       if (force) {
         // 未确认任务可能仍在上传/提交/运行；显式退出也不终止其后端，不伪造任务终态。
-        logger.warn('用户选择仍然退出，绘图和 LM Studio 服务保持运行');
+        logger.warn('用户选择仍然退出，绘图、视频和 LM Studio 服务保持运行');
       } else {
+        if (video.owned()) {
+          try { await video.stop(); }
+          catch (e) { logger.warn('未能确认 FreeVideo 可安全停止，保留服务', {code: e.code}); }
+        }
         try {
           if (await comfy.verifyOwned(configRepo.config.comfy)) {
             let foreign = null; try { foreign = await backendForeignJobs(); } catch (e) { logger.warn('退出时无法确认 ComfyUI 后端队列，保持运行', {error: e.message}); }

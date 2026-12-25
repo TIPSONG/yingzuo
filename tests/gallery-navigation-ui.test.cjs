@@ -194,7 +194,10 @@ test('filtered empty state clears the search, and keyboard viewer returns focus 
   assert.match(await page.$eval('.viewer h3', el => el.textContent), /watercolor_cat/);
   await page.keyboard.press('Escape');
   await release(page);
-  await page.waitForFunction(() => window.__yzCalls.filter(([key]) => key === 'assets.shareSupport').length === 4 && !window.__yzFixture.pending);
+  await page.waitForFunction(() => window.__yzCalls.filter(([key]) => key === 'assets.get').length === 4 && !window.__yzFixture.pending);
+  // The superseded detail lookup must stop before thumbnail and sharing checks.
+  assert.deepEqual(await page.evaluate(() => window.__yzCalls.filter(([key]) => key === 'assets.shareSupport').map(([,args]) => args[0])),
+    ['asset-1', 'asset-1', 'asset-2']);
   assert.equal(await page.$('.viewer'), null);
   await shots.assertNoErrors(page);
 });

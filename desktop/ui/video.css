@@ -1,0 +1,69 @@
+/* 视频创作沿用工作台的主题色和服务卡片。 */
+#page-video { container-type: inline-size; overflow: hidden; }
+#page-video:not([hidden]) { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+#page-video .video-layout { overflow: auto; }
+.video-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(288px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+#clip-form { padding: 20px; min-width: 0; }
+#clip-inputs { border: none; padding: 0; margin: 0; min-width: 0; }
+.clip-modes, .clip-options, #clip-frames, .clip-submit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.clip-modes { gap: 4px; background: var(--mode-track); padding: 4px; border-radius: 10px; margin-bottom: 20px; }
+.clip-modes button { background: transparent; color: var(--sub); border: 1px solid transparent; padding: 9px; }
+.clip-modes button:hover { background: var(--hover); }
+.clip-modes [aria-pressed="true"] { background: var(--mode-active); border-color: var(--line); color: var(--mode-active-fg); font-weight: 600; }
+.clip-label, .clip-options label { color: var(--text); font-size: 13px; }
+.clip-label { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin-bottom: 8px; }
+.clip-label span, .clip-recent small, #clip-note, .clip-help, .clip-empty, .clip-choice small { font-size: 12px; color: var(--sub); }
+#clip-prompt { width: 100%; display: block; resize: vertical; min-height: 95px; line-height: 1.8; padding: 12px; }
+.clip-options { margin-top: 18px; column-gap: 18px; }
+.clip-options input, .clip-options select { display: block; width: 100%; margin-top: 6px; padding: 8px 10px; min-height: 37px; }
+.clip-options label { min-width: 0; }
+#clip-note { line-height: 1.6; margin: 16px 0; overflow-wrap: anywhere; }
+#clip-note[data-error="true"] { color: var(--bad); }
+.clip-submit { grid-template-columns: 1fr 1.8fr; border-top: 1px solid var(--line); padding-top: 16px; }
+.clip-submit button { padding-block: 11px; font-weight: 600; }
+.clip-side { display: grid; gap: 14px; min-width: 0; }
+.clip-help { line-height: 1.7; margin: 8px 0 14px; }
+.clip-service-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+.clip-service-actions button, .clip-recent button, .clip-choice button { font-size: 12px; }
+.clip-empty { text-align: center; border-top: 1px solid var(--line); padding: 30px 8px; line-height: 1.8; }
+.clip-empty svg { margin: 0 auto 10px; display: block; color: var(--sub); }
+.clip-item { border-top: 1px solid var(--line); padding: 12px 0; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 7px; }
+.clip-item:last-child { padding-bottom: 2px; }
+.clip-item small { display: block; overflow-wrap: anywhere; }
+.clip-item strong { display: block; font-size: 13px; font-weight: 500; }
+.clip-item progress { width: 100%; height: 5px; display: block; accent-color: var(--accent); margin-top: 5px; }
+.clip-item button { padding: 7px 10px; }
+.clip-item .err { color: var(--bad); }
+#clip-media { margin-bottom: 18px; }
+.clip-slot { position: relative; min-width: 0; }
+.clip-slot .clip-add {
+  width: 100%; height: 104px; display: flex; flex-direction: column; gap: 3px; align-items: center; justify-content: center;
+  color: var(--sub); background: var(--empty-bg); border: 1px dashed var(--empty-line); overflow: hidden; position: relative;
+}
+.clip-slot .clip-add:hover { border-color: var(--accent); color: var(--text); }
+.clip-add b { font-size: 22px; font-weight: 400; }
+.clip-slot img, .clip-choice img { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; }
+.clip-slot .clip-chip, .clip-slot .clip-remove { position: absolute; z-index: 1; padding: 2px 7px; border-radius: 6px; color: var(--text); background: var(--sidebar); font-size: 12px; }
+.clip-slot .clip-chip { left: 5px; bottom: 5px; }
+.clip-slot .clip-remove { right: 5px; top: 5px; border: 1px solid var(--line); }
+#clip-refs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+#clip-refs .clip-add { width: 82px; height: 68px; }
+.clip-choice { min-width: 0; width: min(500px, 72vw); }
+.clip-choice .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.clip-choice input { width: 100%; }
+.clip-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; padding: 12px 2px; }
+.clip-grid button { min-width: 0; overflow: hidden; padding: 4px; }
+.clip-grid span { position: relative; display: block; height: 72px; background: var(--deep); }
+.clip-grid small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 5px; }
+.clip-grid p { grid-column: 1/-1; }
+.setting [data-key="freevideo.autoStart"] { justify-self: start; accent-color: var(--accent); }
+@container (max-width: 750px) {
+  .video-layout { grid-template-columns: 1fr; }
+  #clip-form { padding: 14px; }
+}
+@media (max-width: 780px) { .clip-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }

@@ -67,6 +67,8 @@ const MIGRATIONS = [
 const QUERY_INDEXES = `
   CREATE INDEX IF NOT EXISTS tasks_seq ON tasks(seq DESC);
   CREATE INDEX IF NOT EXISTS tasks_prompt_id ON tasks(comfy_prompt_id) WHERE comfy_prompt_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS task_events_origin ON task_events(data, id DESC, task_id)
+    WHERE from_state IS NULL AND data IS NOT NULL;
 `;
 
 class Database {

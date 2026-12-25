@@ -8,6 +8,7 @@
   <title>映作</title>
   <link rel="stylesheet" href="workbench.css">
   <link rel="stylesheet" href="ui/shell.css">
+  <link rel="stylesheet" href="ui/video.css">
 </head>
 <body>
   <header id="titlebar" class="titlebar" aria-label="窗口标题栏">
@@ -31,6 +32,7 @@
     <nav id="nav" aria-label="主导航">
       <button data-page="home" class="nav active">首页</button>
       <button data-page="create" class="nav" id="editor-home">创作工作区</button>
+      <button data-page="video" class="nav">视频创作</button>
       <button data-page="templates" class="nav">模板库</button>
       <button data-page="online" class="nav">在线资源</button>
       <button data-page="assets" class="nav">作品与收藏</button>
@@ -56,6 +58,7 @@
         <h2 class="section-title">本机服务</h2>
         <div id="service-cards" class="cards">
           <div class="card" id="home-comfy"><p class="muted">正在检测…</p></div>
+          <div class="card" id="home-video" hidden></div>
           <div class="card" id="home-lm" hidden></div>
         </div>
         <h2 class="section-title">最近的工作副本</h2>
@@ -85,6 +88,49 @@
       </section>
       <footer><span id="save-state">独立工作副本 · 本机保存</span><span id="transport">尚未检测 WebSocket</span></footer>
     </main>
+    <section id="page-video" class="page" hidden aria-label="视频创作">
+      <header class="page-head">
+        <div><span class="eyebrow">FREEVIDEO</span><h1>视频创作</h1></div>
+        <div class="header-actions"><button data-vop="refresh">刷新状态</button><button data-vop="queue">任务队列</button></div>
+      </header>
+      <div class="page-body video-layout">
+        <form id="clip-form" class="card" autocomplete="off">
+          <div class="clip-modes" role="group" aria-label="生成方式">
+            <button type="button" data-clip-mode="t2v" aria-pressed="true">文生视频</button>
+            <button type="button" data-clip-mode="i2v" aria-pressed="false">图生视频</button>
+          </div>
+          <fieldset id="clip-inputs">
+            <div id="clip-media" hidden>
+              <div class="clip-label"><strong>画面素材</strong><span>至少选择一张</span></div>
+              <div id="clip-frames"></div>
+              <div id="clip-refs"></div>
+            </div>
+            <label for="clip-prompt" class="clip-label"><strong>画面描述</strong><span id="clip-count"></span></label>
+            <textarea id="clip-prompt" required maxlength="20000" rows="5" placeholder="描述主体、动作和镜头，例如傍晚的湖面上，一只纸船顺着涟漪缓慢漂向右侧，镜头贴近水面跟随。"></textarea>
+            <div class="clip-options">
+              <label>时长（秒）<input id="clip-seconds" type="number" min="1.625" max="60" step="any" value="4" required></label>
+              <label>画幅<select id="clip-aspect"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>3:2</option><option>2:3</option><option>21:9</option><option value="custom">自定义尺寸</option></select></label>
+              <label>质量<select id="clip-quality"><option value="light">轻量</option><option value="medium">标准</option><option value="high">高清</option><option value="max">最高</option></select></label>
+              <label>种子<input id="clip-seed" type="number" min="0" max="9007199254740991" step="1" placeholder="随机"></label>
+              <label hidden>宽度（像素）<input id="clip-width" type="number" step="32" min="256" max="4096" value="1344" required disabled></label>
+              <label hidden>高度（像素）<input id="clip-height" type="number" step="32" min="256" max="4096" value="768" required disabled></label>
+            </div>
+          </fieldset>
+          <p id="clip-note" role="status" aria-live="polite">预检会计算实际尺寸、时长和帧数，不会生成视频。</p>
+          <div class="clip-submit">
+            <button id="clip-plan" type="button" disabled>预检参数</button>
+            <button id="clip-run" class="primary" type="submit" disabled>加入队列</button>
+          </div>
+        </form>
+        <div class="clip-side">
+          <div class="card" id="clip-service" aria-live="polite">正在检测 FreeVideo…</div>
+          <section class="card clip-recent">
+            <h3>最近的视频<button type="button" class="ghost" data-vop="assets">全部作品 ↗</button></h3>
+            <div id="clip-list"></div>
+          </section>
+        </div>
+      </div>
+    </section>
     <section id="page-templates" class="page" hidden aria-label="模板库">
       <header class="page-head"><div><span class="eyebrow">TEMPLATES</span><h1>模板库</h1></div><div class="header-actions"><button id="tpl-browse">在线模板库…</button><button id="tpl-online">从链接导入…</button><button id="tpl-builtins">导入内置五个模板</button><button id="tpl-import" class="primary">导入模板…</button></div></header>
       <div class="page-body"><div class="actions"><input id="tpl-search" placeholder="搜索名称、标签、文件夹"><select id="tpl-folder"><option value="">全部文件夹</option></select><label><input type="checkbox" id="tpl-fav"> 只看收藏</label></div><div id="tpl-list" class="list"></div></div>
@@ -121,6 +167,7 @@
       <div class="page-body">
         <div id="service-detail" class="cards">
           <div class="card" id="detail-comfy" hidden></div>
+          <div class="card" id="detail-video" hidden></div>
           <div class="card" id="detail-lm" hidden></div>
         </div>
         <h2 class="section-title">版本与更新（这里只检测；执行更新与恢复在“资源与维护”，均先备份）</h2><div class="actions"><button id="up-check">检查 ComfyUI 与插件</button><button id="up-fetch">联网获取远端版本</button><button id="up-app">检查映作新版本</button></div><div id="up-result" class="list"></div>
@@ -149,6 +196,7 @@
   <script src="ui/online.js"></script>
   <script src="ui/updates.js"></script>
   <script src="ui/assets.js"></script>
+  <script src="ui/video.js"></script>
   <script src="ui/resources.js"></script>
 </body>
 </html>

@@ -23,6 +23,7 @@ function defaults(platform = process.platform) {
     },
     lmstudio: {url: 'http://127.0.0.1:1234/v1', cli: win ? '%USERPROFILE%\\.lmstudio\\bin\\lms.exe' : '', manageServer: true},
     mcp: {enabled: false, port: 17742},
+    freevideo: {root: '', autoStart: false},
     gemma: {patchFile: win ? 'D:\\agent\\qwen-deployment\\lmstudio-local.patch' : '', contextLength: 8192, maxReferenceImages: 2},
     paths: {templates: '', favorites: '', downloads: '', backups: '', extraOutputDirs: []},
     defaults: {templateId: 'text'},
@@ -46,6 +47,12 @@ function checkLocalUrl(value, {pathname} = {}) {
   if (pathname && url.pathname !== pathname) return `路径必须为 ${pathname}`;
   return null;
 }
+function validVideoRoot(root) {
+  if (typeof root !== 'string' || root.includes('\0')) return false;
+  if (!root || /^[a-zA-Z]:[\\/]/.test(root)) return true;
+  // 安装目录下有本机代理凭据，不接受 UNC 路径或设备路径。
+  return process.platform !== 'win32' && root.startsWith('/') && !root.startsWith('//');
+}
 /** 返回问题清单 [{field, message, severity}]；不抛异常。 */
 function validate(config, {exists = p => fs.existsSync(p)} = {}) {
   const issues = [];
@@ -54,6 +61,8 @@ function validate(config, {exists = p => fs.existsSync(p)} = {}) {
   const e2 = checkLocalUrl(config.lmstudio?.url); if (e2) add('lmstudio.url', e2);
   if (typeof config.mcp?.enabled !== 'boolean') add('mcp.enabled', '本地 AI 接口开关必须是布尔值。');
   if (!Number.isInteger(config.mcp?.port) || config.mcp.port < 1 || config.mcp.port > 65535) add('mcp.port', 'MCP 端口应为 1–65535 的整数。');
+  if (config.freevideo !== undefined && !validVideoRoot(config.freevideo?.root)) add('freevideo.root', '请填写本机 FreeVideo 安装目录的绝对路径，或留空关闭。');
+  if (config.freevideo?.autoStart !== undefined && typeof config.freevideo.autoStart !== 'boolean') add('freevideo.autoStart', '按需启动必须为布尔值。');
   if (!config.comfy?.root) add('comfy.root', '尚未设置 ComfyUI 目录；仍可连接已运行的服务。', 'warning');
   else if (!exists(config.comfy.root)) add('comfy.root', `目录不存在：${config.comfy.root}`, 'warning');
   if (config.comfy?.python && !exists(config.comfy.python)) add('comfy.python', `Python 不存在：${config.comfy.python}；无法按需启动 ComfyUI。`, 'warning');

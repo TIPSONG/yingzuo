@@ -14,6 +14,7 @@ const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'unknown']);
 function canRun() { return typeof current === 'object' && current && current.activeId && current.connected; }
 function queueWaitHint(detailed = false) {
   if (queueState.waiting === 'service') return '暂时无法读取 ComfyUI 队列，连接恢复后会自动继续。';
+  if (queueState.waiting === 'video-unknown') return '上一个视频可能仍在生成。请恢复 FreeVideo 连接，或在确认已停止后放弃状态未知的任务。';
   if (queueState.waiting === 'backend') return '正在等待 ComfyUI 完成先前提交的任务。';
   if (queueState.external?.length && detailed) return `后端有 ${queueState.external.length} 个其他来源的任务（ComfyUI 原生或其他客户端），本应用会等待它们结束再提交，不会接管或取消。`;
   return queueState.waiting === 'external' ? '后端有其他任务，本应用任务会在其后提交' : '';
@@ -201,15 +202,20 @@ function renderQueue(tasks, progress) {
   progressViews.clear();
   list.innerHTML = tasks.length ? tasks.map(t => {
     const prog = t.state === 'running' ? '<span class="task-progress" hidden><progress aria-label="当前节点进度"></progress><span></span></span>' : '';
+    const missingVideoId = t.kind === 'freevideo' && !t.comfyPromptId;
+    const unknownHint = missingVideoId ? '缺少任务编号，请先在 FreeVideo 中查看生成记录。'
+      : t.kind === 'freevideo' ? '请确认 FreeVideo 正在运行，再重新核对任务。'
+      : '提交后与 ComfyUI 失去联系，无法确认是否已执行。不会自动重发；可重新核对或放弃。';
     const btns = [
       ['queued', 'paused', 'preparing', 'submitted', 'running', 'unknown'].includes(t.state) ? `<button data-cancel="${t.id}">${t.state === 'unknown' ? '放弃' : '取消'}</button>` : '',
       ['failed', 'cancelled'].includes(t.state) ? `<button data-retry="${t.id}">重试（原参数）</button>` : '',
       t.state === 'unknown' ? `<button data-retry="${t.id}" data-unknown="1">仍要重试…</button>` : '',
-      t.state === 'unknown' ? `<button data-recheck="${t.id}">重新核对</button>` : '',
+      t.state === 'unknown' && !missingVideoId ? `<button data-recheck="${t.id}">重新核对</button>` : '',
     ].join('');
-    const outs = (t.outputs ?? []).filter(o => o.kind === 'image').length;
+    const images = (t.outputs ?? []).filter(o => o.kind === 'image').length;
+    const videos = (t.outputs ?? []).filter(o => o.kind === 'video').length;
     return `<div class="task"><span class="badge ${t.state === 'succeeded' ? 'ok' : t.state === 'failed' || t.state === 'unknown' ? 'bad' : 'warn'}">${STATE[t.state] ?? t.state}</span>
-      <div><div><span title="${esc(t.workflowId)}">${t.kind === 'enhance' ? '润色 · ' : ''}${esc(t.workflowTitle || '工作流')}</span> <span class="meta">#${t.seq} · ${esc(new Date(t.timestamps.createdAt).toLocaleString())}${t.retryOf ? ' · 重试' : ''}${t.groupId ? ' · 批量' : ''}${outs ? ` · ${outs} 张图` : ''}</span></div>${prog}${t.state === 'unknown' ? '<div class="err">提交后与 ComfyUI 失去联系，无法确认是否已执行。不会自动重发；可重新核对或放弃。</div>' : ''}<div class="err">${esc(describeError(t))}</div></div>
+      <div><div><span title="${esc(t.workflowId)}">${t.kind === 'enhance' ? '润色 · ' : ''}${esc(t.workflowTitle || '工作流')}</span> <span class="meta">#${t.seq} · ${esc(new Date(t.timestamps.createdAt).toLocaleString())}${t.retryOf ? ' · 重试' : ''}${t.groupId ? ' · 批量' : ''}${images ? ` · ${images} 张图` : ''}${videos ? ` · ${videos} 个视频` : ''}</span></div>${prog}${t.state === 'unknown' ? `<div class="err">${unknownHint}</div>` : ''}<div class="err">${esc(describeError(t))}</div></div>
       <div class="actions">${btns}</div></div>`;
   }).join('') : '<div class="empty-state"><h3>还没有任务</h3><p>在创作页打开工作流并点击「运行」后，任务会出现在这里。</p></div>';
   tasks.forEach((task, index) => {
@@ -251,7 +257,7 @@ q('#queue-list').addEventListener('click', async e => {
         if (await confirmModal('中断后端当前执行？', '当前 ComfyUI 不支持只取消这个任务。继续将中断后端此刻正在执行的任何任务（包括原生画布或其他程序提交的任务）。')) await call(yz.tasks.cancel(c.dataset.cancel, {globalInterrupt: true}), '已发送全局中断。');
       }
     }
-    if (r && r.dataset.unknown) { if (await confirmModal('可能重复出图', '这个任务提交后失去联系，ComfyUI 可能已经执行过。重试会再执行一次。')) await call(yz.tasks.retry(r.dataset.retry, {confirmDuplicate: true}), '已重新加入队列。'); }
+    if (r && r.dataset.unknown) { if (await confirmModal('可能重复生成', '无法确认上次提交的任务是否已执行。重试可能再次生成相同的作品。')) await call(yz.tasks.retry(r.dataset.retry, {confirmDuplicate: true}), '已重新加入队列。'); }
     else if (r) await call(yz.tasks.retry(r.dataset.retry), '已按原参数重新加入队列。');
     if (k) await call(yz.tasks.recheck(k.dataset.recheck), d => `核对结果：${STATE[d.state] ?? d.state}`);
   } catch (err) { swallow(err); }

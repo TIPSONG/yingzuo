@@ -102,7 +102,7 @@ try {
 const diagnostics = createDiagnosticsService({editor, client: () => new ComfyHttpClient(configRepo.config.comfy.url, {fetchImpl: fetch}), fetchImpl: fetch, configRepo, layout, dialog, getWindow: () => window});
 const dependencies = onlineService ? createDependencyService({editor, diagnostics, online: onlineService, configRepo, layout}) : null;
 const updates = onlineService ? createUpdateService({app, configRepo, layout, fetchImpl: fetch, online: onlineService, electron, events, logger}) : null;
-const api = createApi({db: appDb, taskService, credentials, extraMethods: {...updates?.methods, ...templateService?.methods, ...diagnostics.methods, ...onlineService?.methods, ...dependencies?.methods}, electron, app, layout, dataRoot, configRepo, logger, events, locks, editor, migration, getWindow: () => window, fetch, root: ROOT, comfyUrlProvider});
+const api = createApi({db: appDb, taskService, credentials, acceptance: !!acceptance, extraMethods: {...updates?.methods, ...templateService?.methods, ...diagnostics.methods, ...onlineService?.methods, ...dependencies?.methods}, electron, app, layout, dataRoot, configRepo, logger, events, locks, editor, migration, getWindow: () => window, fetch, root: ROOT, comfyUrlProvider});
 if (appDb) { const m = createMaintenanceService({db: appDb, credentials, layout, configRepo, locks, events, logger, comfy: api.comfy, taskService, templateRepo: templateService?.repo, editor, fetchImpl: fetch}); Object.assign(api.methods, m.methods); api.setStartGate(m.gate); /* S02/C03：恢复阻断期间不启动服务；在环境锁内检查 */ m.recoverModelMoves().then(r => { if (r.length) logger.info('模型移动启动核对', {results: r}); }, e => logger.warn('模型移动启动核对失败', {error: e.message})); }
 
 const mcpAccess = createMcpAccess({
@@ -205,7 +205,10 @@ else {
   });
   app.whenReady().then(async()=>{
     if (acceptanceStop) return;
-    protocol.handle('yingzuo',serveResource);
+    protocol.handle('yingzuo', require('./services/video-preview.cjs').withVideoPreview(serveResource, {
+      getAsset: id => api.methods['assets.get'](id), getTask: id => taskService?.tasks.get(id),
+      getOutputRoot: () => configRepo.derived(layout).output,
+    }));
     window=new BrowserWindow({width:1500,height:980,minWidth:1050,minHeight:700,show:!acceptance,focusable:!acceptance,backgroundColor:'#131514',title:'映作',icon:path.join(ROOT,'assets','icon-256.png'),autoHideMenuBar:true,frame:false,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
     editor.attachWindow(window);
     editor.setGraphPolicy(graphPolicy); /* C01：系统加密存储在 ready 之后可用 */

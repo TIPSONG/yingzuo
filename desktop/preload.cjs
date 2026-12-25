@@ -21,6 +21,7 @@ api.onStatus = callback => {
 };
 const GROUPS = {
   mcp: ['status','copyConfig','rotateToken'],
+  video: ['status','start','stop','run','plan','recent','referenceThumbnail'],
   services: ['status','startComfy','stopComfy','freeComfyMemory','startLmServer','stopLmServer','logs'],
   settings: ['get','update','pickPath','setCredential','removeCredential'],
   tasks: ['preview','form','applyFormField','run','previewBatch','runBatch','enhance','enhanceResult','list','get','cancel','retry','recheck','pause','resume','pickReference','refs','setRefs','copyRefs','exportPackage','importPackage','closedList','reopenClosed'],

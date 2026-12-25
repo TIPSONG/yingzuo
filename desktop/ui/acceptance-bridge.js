@@ -147,7 +147,7 @@
     if (listeners.size === 1) pollTimer = setTimeout(pollEvents);
     return () => { listeners.delete(listener); if (!listeners.size) clearTimeout(pollTimer); };
   }}};
-  for (const group of ['services', 'mcp', 'settings', 'tasks', 'templates', 'assets', 'resources', 'downloads', 'maintenance', 'trash']) {
+  for (const group of ['services', 'video', 'mcp', 'settings', 'tasks', 'templates', 'assets', 'resources', 'downloads', 'maintenance', 'trash']) {
     grouped[group] = new Proxy(Object.create(null), {get: (_, name) => (...args) => business(group + '.' + name, args)});
   }
   grouped.supports = async method => (await capabilities).api?.includes(method) === true;

@@ -9,6 +9,7 @@ const {writeJsonAtomic} = require('../core/fs-atomic.cjs');
 const {comfyEnvironment} = require('./comfy-environment.cjs');
 const {TaskRepository, SnapshotStore} = require('../repositories/task-repo.cjs');
 const {QueueService} = require('./queue-service.cjs');
+const {createVideoWorkflows} = require('./freevideo-workflows.cjs');
 const {ComfyHttpClient, ComfySocket} = require('../adapters/comfy-http.cjs');
 const {checkPrompt} = require('../../shared/prompt-check.cjs');
 const F = require('../../shared/form-schema.cjs');
@@ -124,8 +125,9 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
     state.pending ??= refreshObjectInfo(state).finally(() => { state.pending = null; });
     return state.pending;
   }
+  const freevideo = createVideoWorkflows({configRepo, layout, db, fetchImpl});
   const queue = new QueueService({
-    tasks, client, gpuLock: locks.gpu, events, logger, clientId,
+    tasks, client, freevideo, gpuLock: locks.gpu, events, logger, clientId,
     prepare: async (task, snapshot, c) => {
       // R12：意图快照（不可变）与实际提交记录分开。上传在解析凭据之前完成，记录里只含占位符
       const uploaded = await uploadReferences(snapshot.apiPrompt, snapshot.references, c, refs);
@@ -516,6 +518,6 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
     /** S05：模板/草稿等持久化 UI 图前调用——敏感值转入系统加密存储，图中只留占位。 */
     redactGraph: (graph, apiPrompt) => redactSnapshot({uiGraph: graph, apiPrompt}).uiGraph,
   };
-  return {tasks, queue, refs, methods, hooks, submissions, secrets, start, stop, compile, connectSocket, cachedObjectInfo, warmObjectInfo: getObjectInfo, setTemplateRepo: r => { templateRepo = r; }, setFormProvider: f => { formProvider = f; }};
+  return {tasks, queue, refs, freevideo, methods, hooks, submissions, secrets, start, stop, compile, connectSocket, cachedObjectInfo, warmObjectInfo: getObjectInfo, setTemplateRepo: r => { templateRepo = r; }, setFormProvider: f => { formProvider = f; }};
 }
 module.exports = {createTaskService, ReferenceStore, uploadReferences};

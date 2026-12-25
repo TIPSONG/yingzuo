@@ -48,6 +48,16 @@ async function check() {
     await page.goto(pathToFileURL(invite).href);
     await page.waitForSelector('#nav');
     // These reads use the same adapters as the visible pages, without fixture data.
+    await page.click('#nav [data-page="video"]');
+    await page.waitForSelector('#clip-list .clip-empty', {visible: true});
+    await page.waitForSelector('#clip-service .badge', {visible: true});
+    assert.deepEqual(await page.evaluate(async () => {
+      const api = window.yingzuo;
+      const result = await api.video.status();
+      return [result.ok, result.data?.configured, result.data?.autoStart,
+        await api.supports('video.start'), await api.supports('video.stop'),
+        document.querySelector('#clip-run').disabled, document.querySelector('#clip-plan').disabled];
+    }), [true, false, false, false, false, true, true]);
     for (const name of ['settings', 'queue', 'assets', 'create']) await page.click(`#nav [data-page="${name}"]`);
     const workflow = {version: 0.4, last_node_id: 0, last_link_id: 0, nodes: [], links: [], groups: [], config: {}, extra: {}};
     const jsonFile = path.join(home, 'WebUI 验收.json');

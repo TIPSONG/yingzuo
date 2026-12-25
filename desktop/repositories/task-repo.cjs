@@ -29,6 +29,7 @@ class SnapshotStore {
   }
 }
 const parse = (v, fallback) => { if (v == null) return fallback; try { return JSON.parse(v); } catch { return fallback; } };
+const MCP_ORIGIN = JSON.stringify({source: 'mcp'});
 const snapshotTitle = snapshot => typeof snapshot?.title === 'string' ? snapshot.title.trim() || null : null;
 function rowToTask(r) {
   if (!r) return null;
@@ -46,13 +47,37 @@ class TaskRepository {
     this.db.transaction(() => {
       const seq = (this.db.get('SELECT coalesce(max(seq),0)+1 AS s FROM tasks').s);
       this.db.run(`INSERT INTO tasks(id,kind,state,workflow_id,workflow_title,snapshot_ref,snapshot_hash,input_revision,request_id,client_id,group_id,retry_of,seq,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, kind, state, workflowId, title, ref, hash, inputRevision, requestId, clientId, groupId, retryOf, seq, at, at);
-      this.db.run('INSERT INTO task_events(task_id,from_state,to_state,reason,at) VALUES(?,?,?,?,?)', id, null, state, retryOf ? `重试自 ${retryOf}` : '创建', at);
+      // 只信提交入口写入的顶层标志。桌面重试复用原快照，但这次提交归桌面管理。
+      const origin = !retryOf && snapshot?.mcpSubmission === true ? MCP_ORIGIN : null;
+      this.db.run('INSERT INTO task_events(task_id,from_state,to_state,reason,data,at) VALUES(?,?,?,?,?,?)', id, null, state, retryOf ? `重试自 ${retryOf}` : '创建', origin, at);
     });
     const task = this.get(id);
     this.events?.emit('tasks.changed', id, task);
     return task;
   }
   get(id) { return rowToTask(this.db.get('SELECT * FROM tasks WHERE id = ?', id)); }
+  isMcpSubmission(id) {
+    const first = this.db.get('SELECT from_state, data FROM task_events WHERE task_id = ? ORDER BY id LIMIT 1', id);
+    return first?.from_state === null && first.data === MCP_ORIGIN;
+  }
+  /** 用创建事件游标分页，避免打开工作流快照或遍历全部历史。稀疏筛选也只检查一小批。 */
+  listMcpSubmissions({before = Number.MAX_SAFE_INTEGER, limit = 25, state, kind} = {}) {
+    const batch = kind || state ? 256 : limit;
+    const rows = this.db.all(`SELECT e.id AS cursor, t.id, t.kind, t.state, t.progress, t.created_at, t.updated_at
+      FROM task_events e JOIN tasks t ON t.id = e.task_id
+      WHERE e.from_state IS NULL AND e.data = ? AND e.id < ?
+        AND t.kind IN ('generate', 'freevideo') AND t.external = 0 AND t.retry_of IS NULL
+      ORDER BY e.id DESC LIMIT ?`, MCP_ORIGIN, before, batch + 1);
+    const items = [];
+    let i = 0;
+    for (; i < rows.length && i < batch && items.length < limit; i++) {
+      const row = rows[i];
+      if ((state && row.state !== state) || (kind && row.kind !== kind)) continue;
+      items.push({id: row.id, kind: row.kind, state: row.state, progress: parse(row.progress, null),
+        createdAt: row.created_at, updatedAt: row.updated_at});
+    }
+    return {items, nextBefore: i && i < rows.length ? rows[i - 1].cursor : null};
+  }
   byPromptId(promptId) { return rowToTask(this.db.get('SELECT * FROM tasks WHERE comfy_prompt_id = ?', promptId)); }
   /** 后端可能重新分配 prompt ID，同时保留提交时的 request ID。 */
   knownBackendPromptIds(jobs) {
@@ -89,14 +114,19 @@ class TaskRepository {
   /** 非状态变化的进度更新（不写 task_events，避免刷屏）。 */
   setProgress(id, progress) { this.db.run('UPDATE tasks SET progress = ?, updated_at = ? WHERE id = ?', JSON.stringify(progress), this.now(), id); const t = this.get(id); this.events?.emit('tasks.progress', id, {progress}); return t; }
   setPromptId(id, promptId) { this.db.run('UPDATE tasks SET comfy_prompt_id = ?, updated_at = ? WHERE id = ?', promptId, this.now(), id); return this.get(id); }
-  list({states, limit = 200, groupId} = {}) {
+  list({states, limit = 200, groupId, kind} = {}) {
     const where = [], params = [];
     if (states?.length) { where.push(`state IN (${states.map(() => '?').join(',')})`); params.push(...states); }
     if (groupId) { where.push('group_id = ?'); params.push(groupId); }
+    if (kind) { where.push('kind = ?'); params.push(kind); }
     return this.db.all(`SELECT * FROM tasks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY seq DESC LIMIT ?`, ...params, Math.min(limit, 1000)).map(rowToTask);
   }
   /** FIFO：最早的 queued 任务 */
   nextQueued() { return rowToTask(this.db.get("SELECT * FROM tasks WHERE state = 'queued' ORDER BY seq ASC LIMIT 1")); }
+  hasUnknownBackend(video) {
+    const operator = video ? '=' : '<>';
+    return !!this.db.get("SELECT 1 FROM tasks WHERE state = 'unknown' AND kind " + operator + " 'freevideo' LIMIT 1");
+  }
   events_(id) { return this.db.all('SELECT from_state, to_state, reason, data, at FROM task_events WHERE task_id = ? ORDER BY id', id).map(e => ({...e, data: parse(e.data, null)})); }
   lineage(id) { const out = []; let t = this.get(id); while (t) { out.unshift(t.id); t = t.retryOf ? this.get(t.retryOf) : null; if (out.length > 100) break; } return out; }
   /** 用原快照创建重试任务（不读当前表单）。 */

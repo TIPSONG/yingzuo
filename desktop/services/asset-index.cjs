@@ -180,7 +180,7 @@ class AssetIndex {
   unwatch() { for (const w of this.watchers.values()) try { w.close(); } catch { /* 已关闭 */ } this.watchers.clear(); }
 
   /** 分页查询：搜索路径与生成信息；可按格式、根、任务、是否包含缺失筛选。 */
-  list({offset = 0, limit = 50, query = '', format = null, rootId = null, taskId = null, kind = null, includeMissing = false, favoritesOnly = false} = {}) {
+  list({offset = 0, limit = 50, query = '', format = null, rootId = null, taskId = null, kind = null, includeMissing = false, favoritesOnly = false, generatedOnly = false} = {}) {
     limit = Math.max(1, Math.min(200, Number(limit) || 50)); offset = Math.max(0, Number(offset) || 0);
     const where = [], params = [];
     if (!includeMissing) where.push('missing = 0');
@@ -188,6 +188,7 @@ class AssetIndex {
     if (kind) { where.push('kind = ?'); params.push(kind); }
     if (rootId) { where.push('root_id = ?'); params.push(rootId); }
     if (taskId) { where.push('task_id = ?'); params.push(taskId); }
+    if (generatedOnly) where.push("task_id IN (SELECT id FROM tasks WHERE state = 'succeeded')");
     if (favoritesOnly) where.push('id IN (SELECT asset_id FROM favorites WHERE asset_id IS NOT NULL)');
     for (const term of String(query).trim().split(/\s+/).filter(Boolean).slice(0, 8)) {
       where.push("(canonical_path LIKE ? ESCAPE '\\' OR metadata LIKE ? ESCAPE '\\')");

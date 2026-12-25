@@ -17,6 +17,7 @@ const editorMethods = new Set([
 ]);
 const groups = {
   services: ['status', 'logs'],
+  video: ['status', 'run', 'plan', 'recent', 'referenceThumbnail'],
   settings: ['get', 'update'],
   tasks: ['preview', 'form', 'applyFormField', 'run', 'previewBatch', 'runBatch', 'enhance', 'enhanceResult',
     'list', 'get', 'pause', 'resume', 'cancel', 'retry', 'recheck', 'refs', 'setRefs', 'copyRefs', 'closedList', 'reopenClosed'],
@@ -32,7 +33,7 @@ const apiMethods = new Set(Object.entries(groups).flatMap(([group, methods]) => 
 const desktopRoot = path.resolve(__dirname, '..');
 const staticFiles = new Map([
   ...['workbench.js', 'workbench.css', 'ui/shell.css', 'ui/acceptance.css', 'ui/acceptance-canvas.js', 'ui/acceptance-bridge.js',
-    'ui/shell.js', 'ui/tasks.js', 'ui/templates.js', 'ui/online.js', 'ui/updates.js', 'ui/assets.js', 'ui/resources.js',
+    'ui/shell.js', 'ui/tasks.js', 'ui/templates.js', 'ui/online.js', 'ui/updates.js', 'ui/assets.js', 'ui/resources.js', 'ui/video.js', 'ui/video.css',
   ].map(file => ['/' + file, path.join(desktopRoot, file)]),
   ['/assets/mark.svg', path.join(desktopRoot, '..', 'assets', 'mark.svg')],
 ]);
