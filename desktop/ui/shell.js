@@ -3,6 +3,7 @@
 (() => {
 const desk = window.yingzuoDesktop, yz = window.yingzuo;
 const q = s => document.querySelector(s), qa = s => [...document.querySelectorAll(s)];
+const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 let page = 'home', startOpen = false, modalCount = 0, settings = null, lastSequence = null, statusRequest = null;
 function toast(message, error = false) { const t = q('#toast'); t.textContent = message; t.classList.toggle('error', error); t.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, error ? 9000 : 4000); }
@@ -41,15 +42,23 @@ try {
 // 原生 ComfyUI 视图是窗口层级之上的视图：离开创作页或打开弹窗时必须隐藏（E10）。
 function createOverlayOpen() { return page !== 'create' || startOpen || modalCount > 0; }
 function syncOverlay() { desk.setOverlay(createOverlayOpen()); if (typeof reportBounds === 'function') reportBounds(); }
-function showPage(next) {
+function showPage(next, {settingsSection} = {}) {
   page = next;
   for (const p of qa('.page')) p.hidden = p.id !== `page-${next}`;
-  for (const b of qa('#nav .nav')) b.classList.toggle('active', b.dataset.page === next);
+  for (const b of qa('#nav .nav')) {
+    const selected = b.dataset.page === next;
+    b.classList.toggle('active', selected);
+    if (selected) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
   syncOverlay();
   document.dispatchEvent(new Event('yingzuo-page'));
   if (next === 'home') refreshHome();
   if (next === 'services') refreshServices();
-  if (next === 'settings') loadSettings();
+  if (next === 'settings') {
+    loadSettings().then(() => {
+      if (page === 'settings' && settingsSection === 'video') q('[data-video-settings]')?.scrollIntoView({block: 'start'});
+    });
+  }
 }
 q('#nav').addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (b) showPage(b.dataset.page); });
 q('#preview').addEventListener('click', () => { closeStart(); showPage('create'); });
@@ -86,16 +95,25 @@ function comfyCard(c, detailed) {
   if (detailed && c.identity?.devices) rows.push(['设备', c.identity.devices.map(d => `${d.name}`).join('；')]);
   if (c.error) rows.push(['错误', c.error]);
   const running = c.summary === 'ready' || c.summary === 'degraded';
+  if (!detailed) return `<h3>${icon('workflow')}ComfyUI 服务 ${badge(label, kind)}</h3><div class="actions">
+    ${c.summary === 'offline' ? '<button data-svc="startComfy">启动 ComfyUI</button>' : ''}
+    ${running ? '<button data-svc="connect">连接编辑器</button><button data-svc="freeComfyMemory">释放显存</button>' : ''}
+    ${c.ownership === 'owned' ? '<button data-svc="stopComfy" title="停止映作启动的 ComfyUI">停止</button>' : ''}
+    ${!running && c.summary !== 'offline' ? '<button data-jump="services">查看详情</button>' : ''}</div>`;
   return `<h3>ComfyUI ${badge(label, kind)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="actions">
     ${c.summary === 'offline' ? '<button data-svc="startComfy">启动 ComfyUI</button>' : ''}
     ${running ? '<button data-svc="connect">连接编辑器</button>' : ''}
     ${running ? '<button data-svc="freeComfyMemory">释放显存</button>' : ''}
     ${c.ownership === 'owned' ? '<button data-svc="stopComfy">停止（本应用启动的实例）</button>' : ''}</div>`;
 }
-function lmCard(l) {
+function lmCard(l, detailed = false) {
   if (!l) return '';
   const kind = l.summary === 'api-ready' ? 'ok' : l.summary === 'app-only' ? 'warn' : 'bad';
   const label = {'api-ready': 'API 已就绪', 'app-only': '已安装，API 未启动', offline: '未运行', 'config-error': '配置错误'}[l.summary] || l.summary;
+  if (!detailed) return `<h3>${icon('sparkles')}LM Studio ${badge(label, kind)}</h3><div class="actions">
+    ${!l.api?.ok && l.app?.ok ? '<button data-svc="startLmServer">启动 API</button>' : ''}
+    ${l.serverOwnership === 'owned' ? '<button data-svc="stopLmServer">停止 API</button>' : ''}
+    ${!l.app?.ok ? '<button data-jump="settings">设置</button>' : ''}</div>`;
   const loaded = Array.isArray(l.loaded) ? (l.loaded.length ? l.loaded.map(m => `${m.identifier}${m.owned ? '（本应用）' : ''}`).join('；') : '无') : l.loaded?.error ?? 'API 未就绪';
   const cliLabel = l.app?.version ? `已找到（${l.app.version}）` : '已找到';
   const rows = [['应用 / CLI', l.app?.ok ? cliLabel : l.app?.error], ['API', l.api?.ok ? `${l.url} 可用` : l.api?.error], ['可用模型', l.models ? `${l.models.length} 个` : '—'], ['Gemma', l.gemma?.found ? l.gemma.id : l.gemma?.reason], ['已加载实例', loaded], ['服务归属', l.serverOwnership === 'owned' ? '本应用启动' : l.serverOwnership === 'external' ? '外部' : '—']];
@@ -114,7 +132,7 @@ function renderServices(s, sequence = s.sequence) {
   renderHtml('#home-lm', lm);
   if (page === 'services') {
     renderHtml('#detail-comfy', comfyCard(s.comfy, true));
-    renderHtml('#detail-lm', lm);
+    renderHtml('#detail-lm', lmCard(s.lmstudio, true));
   }
   return s;
 }
@@ -153,10 +171,20 @@ document.addEventListener('click', async e => {
 });
 
 /* ---------- 首页 ---------- */
+new MutationObserver(() => { if (page === 'home') renderRecentTabs(); }).observe(q('#templates'), {childList: true});
 function renderRecentTabs() {
-  renderHtml('#recent-tabs', (current.tabs || []).map(t => `<div class="row"><span>${esc(t.title)} <span class="muted">· ${t.mode === 'parameters' ? '表单' : t.mode === 'app' ? 'App Mode' : '节点'} · 版本 ${t.revision ?? 0}</span></span><button data-open-tab="${esc(t.id)}">打开</button></div>`).join('') || '<p class="muted">还没有工作副本。</p>');
+  const tabs = current.tabs || [];
+  const quick = [...q('#templates').querySelectorAll('[data-template]:not(:disabled)')].slice(0, 3);
+  q('#draft-heading').textContent = tabs.length ? '最近工作流' : '从模板开始';
+  const rows = tabs.length ? tabs.map(t => {
+    const mode = t.mode === 'parameters' ? '表单' : t.mode === 'app' ? 'App Mode' : '节点';
+    return `<button data-open-tab="${esc(t.id)}" title="${esc(t.title)}">${icon('workflow')}<span>${esc(t.title)}</span><small>${mode} · 版本 ${esc(t.revision ?? 0)}</small>${icon('chevron')}</button>`;
+  }) : quick.map(t => `<button data-open-preset="${esc(t.dataset.template)}">${icon('templates')}<span>${esc(t.textContent)}</span><small>内置模板</small>${icon('chevron')}</button>`);
+  renderHtml('#recent-tabs', rows.join('') || '<button data-jump="templates">浏览模板库</button>');
 }
 document.addEventListener('yingzuo-editor-state', () => {
+  q('#connection').dataset.live = String(!!current.connected && current.transportConnected !== false);
+  q('#connection').title = '这里显示节点编辑器的连接状态。绘图服务的运行状态可在工作台查看。';
   if (page === 'home') renderRecentTabs();
   if (lastStatus && (page === 'home' || page === 'services')) renderServices(lastStatus);
 });
@@ -168,20 +196,28 @@ async function refreshHome() {
     infoRequest = call(yz.maintenance.info());
     const info = await infoRequest;
     lastSequence ??= info.sequence;
-    const disk = info.disk.map(d => esc(d.freeBytes != null ? `${d.path}：可用 ${(d.freeBytes / 2 ** 30).toFixed(1)} GB` : `${d.path}：${d.error}`)).join('<br>');
+    const disk = info.disk.map(d => `<div class="disk-space"><span title="${esc(d.path)}">${esc(d.path)}</span><small>${esc(d.freeBytes != null ? '可用 ' + (d.freeBytes / 2 ** 30).toFixed(1) + ' GB' : d.error)}</small></div>`).join('');
     const mig = info.migration ? {imported: '已从旧 .local 导入（源文件保留）', 'already-imported': '旧数据此前已导入', 'nothing-to-import': '无旧数据', failed: `旧数据导入失败：${info.migration.error}`}[info.migration.status] : '—';
-    renderHtml('#data-info', `<div class="row"><span>数据目录（${esc(info.dataRoot.mode)}）：${esc(info.dataRoot.root)}</span><button data-open-loc="data">打开</button></div><div class="row"><span>${disk}</span></div><div class="row"><span>迁移：${esc(mig)}</span></div>`);
+    renderHtml('#data-info', `<div class="row">${icon('drive')}<div><strong>数据目录</strong><small title="${esc(info.dataRoot.root)}">${esc(info.dataRoot.root)}</small></div><button class="icon-only" data-open-loc="data" title="打开数据目录" aria-label="打开数据目录">${icon('folder')}</button></div>
+      <details><summary>磁盘与迁移信息 ${icon('down')}</summary>${disk}<p>${esc(info.dataRoot.mode)} · ${esc(mig)}</p></details>`);
   } catch (e) { swallow(e); } finally { infoRequest = null; }
 }
 q('#home-refresh').addEventListener('click', refreshHome);
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open-tab]'); if (t) { showPage('create'); run(() => desk.activateTab(t.dataset.openTab), '工作副本已切换。'); }
+  const jump = e.target.closest('[data-jump]');
+  if (jump) { q(`#nav [data-page="${jump.dataset.jump}"]`)?.click(); return; }
+  const preset = e.target.closest('[data-open-preset]');
+  if (preset) { q(`#templates [data-template="${CSS.escape(preset.dataset.openPreset)}"]`)?.click(); return; }
+  const t = e.target.closest('[data-open-tab]'); if (t) { closeStart(); showPage('create'); run(() => desk.activateTab(t.dataset.openTab), '工作副本已切换。'); }
   const l = e.target.closest('[data-open-loc]'); if (l) call(yz.maintenance.openLocation(l.dataset.openLoc)).catch(swallow);
 });
 q('.entry-row').addEventListener('click', async e => {
   const b = e.target.closest('[data-entry]'); if (!b) return;
+  if (['video', 'templates'].includes(b.dataset.entry)) return showPage(b.dataset.entry);
+  closeStart();
   showPage('create');
   if (b.dataset.entry === 'start') { openStart(); return; }
+  if (b.dataset.entry === 'import') { q('#import').click(); return; }
   const mode = b.dataset.entry;
   const templateId = settings?.config?.defaults?.templateId || 'text';
   const tab = current.tabs.find(t => t.id === current.activeId);
@@ -248,20 +284,59 @@ q('#export-diag').addEventListener('click', () => call(yz.maintenance.exportDiag
 
 /* ---------- 设置（S01/S08） ---------- */
 const FIELDS = [
-  ['外观', [['ui.theme', '界面主题', 'theme', '深色为默认；「跟随系统」随操作系统外观变化'], ['ui.skin', '界面皮肤', 'skin', '皮肤叠在明暗模式之上；NASA 朋克偏深色科技感']]],
+  ['外观', [['ui.theme', '界面主题', 'theme', '选择「跟随系统」时，明暗模式随系统自动切换。'], ['ui.skin', '界面皮肤', 'skin', '两种皮肤都支持深色和浅色。']]],
   ['ComfyUI', [['comfy.root', '安装目录', 'path'], ['comfy.python', 'Python', 'file', '按需启动用；通常是 .venv\\Scripts\\python.exe'], ['comfy.url', '地址', 'text', '仅本机 http 地址'], ['comfy.extraArgs', '附加启动参数', 'list', '每项以空格分隔；--listen/--port 由地址决定'], ['comfy.startTimeoutSec', '启动超时（秒）', 'int'], ['comfy.workflowsDir', '工作流目录', 'path', '留空 = <安装目录>\\user\\default\\workflows'], ['comfy.outputDir', '输出目录', 'path', '留空 = <安装目录>\\output'], ['comfy.inputDir', '输入目录', 'path', '留空 = <安装目录>\\input']]],
   ['LM Studio / Gemma', [['lmstudio.url', 'API 地址', 'text'], ['lmstudio.cli', 'lms CLI', 'file'], ['gemma.patchFile', 'Gemma 本地补丁', 'file', '仅登记位置，更新插件时据此保留补丁']]],
   ['本地 AI 接口（MCP）', [
     ['mcp.enabled', '允许本机 AI 调用映作', 'bool', '保存设置后生效。连接的 AI 可以查看工作流、提交任务并查询结果。'],
     ['mcp.port', '服务端口', 'port'],
+    [null, null, 'mcpStatus'],
+    [null, 'FreeVideo', 'subheading'],
     ['freevideo.root', 'FreeVideo 安装目录', 'path', '选择包含 agent 文件夹的可信安装根目录，留空关闭视频接入。启用 MCP 后，图片和视频共用同一接口。'],
     ['freevideo.autoStart', '按需启动 FreeVideo', 'bool', '在桌面提交视频或 AI 视频任务排到队首时，允许映作在后台启动所选目录中的 FreeVideo。只查看工作流不会启动。'],
-    [null, null, 'mcpStatus'],
   ]],
   ['目录', [['paths.templates', '模板', 'fixed', '模板固定保存在数据目录的 templates 下（仓库、缩略图、导入导出与备份都使用此位置）；暂不支持改到其他目录'], ['paths.favorites', '收藏', 'path'], ['paths.downloads', '下载', 'path'], ['paths.backups', '备份', 'path']]],
   ['行为', [['tray.closeToTray', '关闭窗口时缩到托盘', 'bool'], ['downloads.concurrency', '下载并发', 'int'], ['queue.maxBatch', '批量上限', 'int'], ['defaults.templateId', '默认模板', 'select:text,edit,gemma-text,gemma-edit,prompt'], ['updates.checkFrequency', '更新检查', 'select:manual,daily,weekly'], ['updates.channel', '更新渠道', 'select:stable,beta']]],
 ];
 const getPath = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
+
+// 目录从实际分组读取，跳转不会重建表单或丢掉尚未保存的值。
+const settingsIndex = q('#settings-index');
+const settingsPage = q('#page-settings');
+let sections = [], activeSection = -1;
+function syncSection() {
+  if (page !== 'settings' || !sections.length) return;
+  const threshold = settingsPage.querySelector('.page-head').getBoundingClientRect().bottom + 34;
+  let next = 0;
+  for (let i = 1; i < sections.length; i++) {
+    if (sections[i].getBoundingClientRect().top > threshold) break;
+    next = i;
+  }
+  if (settingsPage.scrollTop + settingsPage.clientHeight >= settingsPage.scrollHeight - 1) {
+    const focused = sections.findIndex(section => section.contains(document.activeElement));
+    next = focused >= next ? focused : sections.length - 1;
+  }
+  if (activeSection === next) return;
+  settingsIndex.children[activeSection]?.removeAttribute('aria-current');
+  settingsIndex.children[next].setAttribute('aria-current', 'location');
+  activeSection = next;
+}
+function indexSettings() {
+  sections = qa('#settings-form fieldset, #settings-form .settings-subheading, #credential-title, #migration-title');
+  const labels = sections.map(el => (el.querySelector('legend') || el).textContent);
+  settingsIndex.innerHTML = labels.map((name, i) => `<button data-section="${i}">${esc(name)}</button>`).join('');
+  activeSection = -1;
+  syncSection();
+}
+settingsIndex.addEventListener('click', e => {
+  const section = sections[e.target.closest('[data-section]')?.dataset.section];
+  if (!section) return;
+  section.tabIndex = -1;
+  section.focus({preventScroll:true});
+  section.scrollIntoView({block:'start'});
+  syncSection();
+});
+settingsPage.addEventListener('scroll', syncSection, {passive:true});
 
 let themeMedia = null;
 function resolvedTheme(theme) {
@@ -310,6 +385,7 @@ function renderSettings() {
   const c = displaySettingsConfig();
   q('#settings-issues').innerHTML = (settings.loadError ? `<div class="issue error">配置文件读取失败，已用默认值启动（原文件已另存）：${esc(settings.loadError)}</div>` : '') + settings.issues.map(i => `<div class="issue ${i.severity}">${esc(i.field)}：${esc(i.message)}</div>`).join('');
   q('#settings-form').innerHTML = FIELDS.map(([legend, items]) => `<fieldset><legend>${esc(legend)}</legend>${items.map(([key, label, type, hint]) => {
+    if (type === 'subheading') return `<h3 class="settings-subheading" data-video-settings>${esc(label)}</h3>`;
     if (type === 'mcpStatus') return '<div id="mcp-connection"><p role="status" class="muted" data-mcp-state>正在读取服务状态…</p><div class="actions"><button type="button" data-mcp-copy disabled>复制客户端配置</button><button type="button" data-mcp-rotate disabled>更换连接密钥…</button></div></div>';
     const v = getPath(c, key); let input;
     if (type === 'theme') {
@@ -339,6 +415,7 @@ function renderSettings() {
   }).join('')}</fieldset>`).join('') + `<fieldset><legend>数据位置</legend>${Object.entries(settings.locations).map(([k, v]) => `<div class="setting"><span>${esc(k)}</span><span class="muted">${esc(v || '未配置')}</span>${v ? `<button type="button" data-open-loc="${k}">打开</button>` : '<span></span>'}</div>`).join('')}</fieldset>`;
   restoreDraft();
   renderCredentials();
+  indexSettings();
   if (page === 'settings') refreshMcpStatus();
   // Only restore focus lost by this synchronous replacement. A late response
   // must never take focus from another page, dialog, or explicitly focused UI.

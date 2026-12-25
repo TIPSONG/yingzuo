@@ -483,6 +483,9 @@ test('foreign recovery retries also archive edits made while the disk was unavai
 test('E10：原生视图快捷键映射', () => {
   const {shortcutFor} = require('../desktop/services/editor-session.cjs');
   assert.equal(shortcutFor({type: 'keyDown', control: true, key: 'Enter'}), 'run');
+  assert.equal(shortcutFor({type: 'keyDown', control: true, key: 'k'}), 'search');
+  assert.equal(shortcutFor({type: 'keyDown', control: true, key: 'k', isComposing: true}), null);
+  assert.equal(shortcutFor({type: 'keyDown', control: true, shift: true, key: 'K'}), null);
   assert.equal(shortcutFor({type: 'keyDown', meta: true, key: '='}), 'in');
   assert.equal(shortcutFor({type: 'keyDown', control: true, key: '-'}), 'out');
   assert.equal(shortcutFor({type: 'keyDown', control: true, key: '0'}), 'reset');

@@ -15,7 +15,13 @@ const tick = () => new Promise(r => setImmediate(r));
 const ipc = fn => async (...args) => { try { return {ok: true, data: await fn(...args)}; } catch (e) { return {ok: false, error: {code: e.code, message: e.message}}; } };
 function ui(templates, current, modal) {
   const handlers = new Map(), elements = new Map(), errors = [];
-  const document = {querySelector: s => { if (!elements.has(s)) elements.set(s, {addEventListener: (type, fn) => handlers.set(`${s}:${type}`, fn)}); return elements.get(s); }};
+  const document = {
+    addEventListener: (type, fn) => handlers.set(`document:${type}`, fn),
+    querySelector: s => {
+      if (!elements.has(s)) elements.set(s, {addEventListener: (type, fn) => handlers.set(`${s}:${type}`, fn)});
+      return elements.get(s);
+    },
+  };
   vm.runInNewContext(source, {window: {yingzuo: {templates}, yzShell: {
     esc: x => String(x ?? ''), toast: () => {}, swallow: e => errors.push(e), modal,
     call: async promise => { const r = await promise; if (!r.ok) throw Object.assign(new Error(r.error.message), r.error); return r.data; },

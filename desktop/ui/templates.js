@@ -5,19 +5,69 @@ const yz = window.yingzuo, S = window.yzShell;
 const q = s => document.querySelector(s);
 const {esc, toast, call, swallow, modal} = S;
 const STATUS = {ok: '正常', 'missing-node': '节点已删除', 'type-changed': '节点类型变化', 'missing-field': '字段不存在', linked: '已改为连线'};
-let list = [];
+const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+let list = [], listRequest = 0, timer;
+// 未设置缩略图时使用抽象的节点装饰，颜色跟随模板 ID，不随筛选和排序变化。
+function templateCard(t) {
+  const id = esc(t.id), name = esc(t.name), folder = esc(t.folder || '未分组');
+  const tint = Array.from(t.id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0) % 5;
+  const favorite = t.favorite ? '取消收藏' : '收藏';
+  const stamp = new Date(t.updatedAt);
+  const tags = t.tags.map(x => `<span title="${esc(x)}">${esc(x)}</span>`).join('');
+  return `<article class="task tpl-card" data-tint="${tint}">
+    <div class="tpl-visual">
+      <svg class="tpl-graph" viewBox="0 0 340 136" fill="none" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="1.6">
+          <path d="M-6 42H62C99 42 85 68 118 68H221C255 68 241 35 281 35H347"/>
+          <path d="M-6 99H28C63 99 84 68 118 68M221 68C260 68 263 103 296 103H347"/>
+        </g>
+        <g fill="currentColor"><circle cx="118" cy="68" r="3.5"/><circle cx="221" cy="68" r="3.5"/></g>
+        <g stroke="currentColor" stroke-width="1.4" fill="var(--panel)"><rect x="50" y="32" width="20" height="20" rx="6"/><rect x="269" y="25" width="20" height="20" rx="6"/><circle cx="36" cy="99" r="5"/><circle cx="296" cy="103" r="5"/></g>
+      </svg>
+      ${icon('workflow')}
+      ${t.thumbnail ? `<img class="tpl-thumb" data-thumb="${id}" alt="" hidden>` : ''}
+    </div>
+    <button data-fav="${id}" title="${favorite}" aria-label="${favorite} · ${name}" aria-pressed="${!!t.favorite}">${icon('star')}</button>
+    <div class="tpl-body">
+      <h3 title="${name}">${name}</h3>
+      <div class="tpl-tags"><span title="${folder}">${icon('folder')}${folder}</span>${tags}</div>
+      <small class="muted" title="${esc(stamp.toLocaleString())}">更新于 ${esc(stamp.toLocaleDateString())}${t.license ? ` · 许可 ${esc(t.license)}` : ''}</small>
+    </div>
+    <div class="tpl-actions">
+      <button data-edit="${id}">信息</button><button data-versions="${id}">版本</button>
+      <button data-export="${id}">导出</button><button data-thumbset="${id}">设缩略图</button>
+      <button data-open="${id}" aria-label="打开 ${name}">打开${icon('arrow-up-right')}</button>
+    </div>
+  </article>`;
+}
 async function refresh() {
+  clearTimeout(timer);
+  const request = ++listRequest;
+  const filter = {search: q('#tpl-search').value, folder: q('#tpl-folder').value || null, favorite: q('#tpl-fav').checked};
+  const filtered = filter.search.trim() || filter.folder || filter.favorite;
   try {
-    const r = await call(yz.templates.list({search: q('#tpl-search').value, folder: q('#tpl-folder').value || null, favorite: q('#tpl-fav').checked}));
+    const result = await yz.templates.list(filter);
+    if (request !== listRequest) return;
+    const r = await call(result);
+    const currentFavorite = document.activeElement?.closest('#tpl-list [data-fav]')?.dataset.fav;
     list = r.templates;
     const sel = q('#tpl-folder'), cur = sel.value;
     sel.innerHTML = '<option value="">全部文件夹</option>' + r.folders.map(f => `<option ${f === cur ? 'selected' : ''}>${esc(f)}</option>`).join('');
-    q('#tpl-list').innerHTML = list.length ? list.map(t => `<div class="task">${t.thumbnail ? `<img class="tpl-thumb" data-thumb="${t.id}" alt="" width="64" height="64">` : '<span class="tpl-thumb muted">无图</span>'}<span class="badge ${t.favorite ? 'ok' : ''}">${t.favorite ? '★ 收藏' : esc(t.folder || '未分组')}</span>
-      <div><div>${esc(t.name)}</div><div class="meta">${esc(t.folder)} ${t.tags.map(x => `#${esc(x)}`).join(' ')} · 更新于 ${esc(new Date(t.updatedAt).toLocaleString())}${t.license ? ` · 许可 ${esc(t.license)}` : ''}</div></div>
-      <div class="actions"><button data-open="${t.id}" class="primary">打开</button><button data-fav="${t.id}">${t.favorite ? '取消收藏' : '收藏'}</button><button data-edit="${t.id}">信息</button><button data-versions="${t.id}">版本</button><button data-export="${t.id}">导出</button><button data-thumbset="${t.id}">设缩略图</button></div></div>`).join('') : '<div class="empty-state"><h3>还没有模板</h3><p>可以导入 JSON、导入内置模板，或在创作页「存为模板」。</p></div>';
+    q('#tpl-count').textContent = `${filtered ? '找到' : '共'} ${list.length} 个模板`;
+    q('#tpl-list').innerHTML = list.length ? list.map(templateCard).join('') : filtered
+      ? `<div class="empty-state">${icon('search')}<h3>没有匹配的模板</h3><button data-clear-filters>清除筛选</button></div>`
+      : `<div class="empty-state">${icon('workflow')}<h3>还没有模板</h3><p>从内置模板开始，或在创作工作区把常用的工作流存为模板。</p><button data-add-builtins>导入内置模板</button></div>`;
+    if (currentFavorite) {
+      const button = [...document.querySelectorAll('#tpl-list [data-fav]')].find(el => el.dataset.fav === currentFavorite);
+      (button || q('#tpl-fav')).focus({preventScroll: true});
+    }
     // T01：缩略图按需读取（首个成功输出自动生成，或手动选择图片）
-    for (const img of document.querySelectorAll('#tpl-list [data-thumb]')) yz.templates.thumbnail(img.dataset.thumb).then(r => { if (r?.ok && r.data.dataUrl) img.src = r.data.dataUrl; }, () => {});
-  } catch (e) { /* call 已提示 */ }
+    for (const img of document.querySelectorAll('#tpl-list [data-thumb]')) yz.templates.thumbnail(img.dataset.thumb).then(r => {
+      if (!img.isConnected || !r?.ok || !r.data?.dataUrl) return;
+      img.onload = () => { img.hidden = false; };
+      img.src = r.data.dataUrl;
+    }, () => {});
+  } catch (e) { swallow(e); }
 }
 q('#tpl-list')?.addEventListener('click', e => { const b = e.target.closest('[data-thumbset]'); if (b) call(yz.templates.setThumbnail(b.dataset.thumbset), d => (d?.cancelled ? '已取消。' : '缩略图已更新。')).then(refresh, () => {}); });
 /* O07/S10：在线模板库浏览——搜索、分类、分页、缩略图、详情；导入后走同一诊断入口 */
@@ -69,13 +119,33 @@ q('#tpl-browse')?.addEventListener('click', async () => {
     load();
   });
 });
-let timer; q('#tpl-search').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 200); });
+function scheduleSearch(e) {
+  clearTimeout(timer);
+  ++listRequest;
+  if (!e.isComposing) timer = setTimeout(refresh, 200);
+}
+q('#tpl-search').addEventListener('input', scheduleSearch);
+q('#tpl-search').addEventListener('compositionend', scheduleSearch);
+q('#tpl-search').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing) refresh();
+});
 q('#tpl-folder').addEventListener('change', refresh); q('#tpl-fav').addEventListener('change', refresh);
-q('#nav').addEventListener('click', e => { if (e.target.closest('[data-page="templates"]')) refresh(); });
+document.addEventListener('yingzuo-page', () => {
+  clearTimeout(timer);
+  if (S.page === 'templates') refresh();
+  else ++listRequest;
+});
 q('#tpl-import').addEventListener('click', () => call(yz.templates.import({}), d => d.cancelled ? '已取消。' : `导入 ${d.imported.length} 个${d.failed.length ? `，${d.failed.length} 个失败：${d.failed[0].error}` : ''}`).then(refresh, swallow));
 q('#tpl-builtins').addEventListener('click', () => call(yz.templates.importBuiltins(), d => d.map(x => `${x.id}：${{imported: '已导入', exists: '已存在', missing: '找不到文件（请在设置中配置工作流目录）', failed: `失败 ${x.error}`}[x.status]}`).join('；')).then(refresh, swallow));
 q('#tpl-list').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.hasAttribute('data-add-builtins')) return q('#tpl-builtins').click();
+  if (b.hasAttribute('data-clear-filters')) {
+    q('#tpl-search').value = q('#tpl-folder').value = '';
+    q('#tpl-fav').checked = false;
+    q('#tpl-search').focus();
+    return refresh();
+  }
   const id = b.dataset.open ?? b.dataset.fav ?? b.dataset.edit ?? b.dataset.versions ?? b.dataset.export;
   const t = list.find(x => x.id === id);
   try {

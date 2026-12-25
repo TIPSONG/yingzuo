@@ -201,60 +201,8 @@ main.page { overflow: hidden; }
   max-width: 1320px;
 }
 
-/* 主导航 */
-nav { display: flex; flex-direction: column; gap: 3px; }
-nav .nav {
-  text-align: left;
-  border-color: transparent;
-  background: transparent;
-  color: var(--sub);
-  padding: 10px 14px;
-  border-radius: 8px;
-  transition: background .15s, color .15s;
-}
-nav .nav:hover { background: var(--nav-hover); color: var(--text); border-color: transparent; }
-nav .nav.active {
-  background: var(--nav-active);
-  border-color: transparent;
-  color: var(--nav-active-fg);
-}
-button.ghost { background: transparent; }
-.side-bottom button + button { margin-top: 6px; }
-
-/* 首页入口 */
-.entry-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 28px;
-}
-.entry {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 22px 20px;
-  border-radius: 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  white-space: normal;
-  text-align: left;
-  min-height: 138px;
-  transition: border-color .2s, background .2s, transform .15s;
-}
-.entry:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: var(--entry-hover);
-  transform: translateY(-2px);
-}
-.entry strong { font-size: 16px; font-weight: 600; color: var(--text); }
-.entry span { color: var(--muted); font-size: 12px; line-height: 1.7; }
-.entry .entry-kicker {
-  color: var(--accent);
-  font-size: 10px;
-  letter-spacing: 1.4px;
-  font-weight: 500;
-}
+/* 导航、创作入口和最近作品见 studio.css */
+#nav .nav.active { color: var(--nav-active-fg); }
 
 .section-title {
   font-size: 13px;
@@ -734,16 +682,16 @@ button.theme-option.active {
 .theme-swatch { display: flex; gap: 4px; margin: 0; }
 .theme-swatch span {
   height: 14px; width: 18px; border-radius: 4px;
-  background: #0f130d; border: 1px solid #2a3028;
+  background: #101216; border: 1px solid #343942;
 }
-.theme-swatch span:nth-child(2) { background: #2c3426; }
-.theme-swatch span:nth-child(3) { background: #d1ed87; border-color: #a7c971; }
-.theme-option-light .theme-swatch span { background: #f3f5ef; border-color: #cfd6c4; }
+.theme-swatch span:nth-child(2) { background: #1a1d23; }
+.theme-swatch span:nth-child(3) { background: #d2f887; border-color: #a7c971; }
+.theme-option-light .theme-swatch span { background: #f4f5f8; border-color: #cfd6c4; }
 .theme-option-light .theme-swatch span:nth-child(2) { background: #ffffff; }
-.theme-option-light .theme-swatch span:nth-child(3) { background: #5a7d28; border-color: #4a6c20; }
-.theme-option-system .theme-swatch span { background: linear-gradient(90deg, #0f130d 50%, #f3f5ef 50%); border-color: #6a7464; }
-.theme-option-system .theme-swatch span:nth-child(2) { background: linear-gradient(90deg, #2c3426 50%, #ffffff 50%); }
-.theme-option-system .theme-swatch span:nth-child(3) { background: linear-gradient(90deg, #d1ed87 50%, #5a7d28 50%); border-color: #8aaa58; }
+.theme-option-light .theme-swatch span:nth-child(3) { background: #486912; border-color: #4a6c20; }
+.theme-option-system .theme-swatch span { background: linear-gradient(90deg, #101216 50%, #f4f5f8 50%); border-color: #6a7464; }
+.theme-option-system .theme-swatch span:nth-child(2) { background: linear-gradient(90deg, #1a1d23 50%, #ffffff 50%); }
+.theme-option-system .theme-swatch span:nth-child(3) { background: linear-gradient(90deg, #d2f887 50%, #486912 50%); border-color: #8aaa58; }
 .theme-option small { font-size: 11px; color: var(--sub); line-height: 1.2; }
 .theme-option.active small { color: var(--text); font-weight: 600; }
 .settings fieldset:has(.setting-theme) {
@@ -761,9 +709,6 @@ button.theme-option.active {
 
 /* 皮肤选择卡 */
 .setting-skin { margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); }
-.skin-option-default .theme-swatch span { background: #1b1e1c; border-color: #303530; }
-.skin-option-default .theme-swatch span:nth-child(2) { background: #2c3426; }
-.skin-option-default .theme-swatch span:nth-child(3) { background: #d1ed87; border-color: #a7c971; }
 .skin-option-nasa .theme-swatch span { background: #0b1424; border-color: #1e4d8c; }
 .skin-option-nasa .theme-swatch span:nth-child(2) { background: #162238; }
 .skin-option-nasa .theme-swatch span:nth-child(3) { background: #e85d04; border-color: #ffd60a; }

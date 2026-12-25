@@ -7,6 +7,7 @@ const {randomUUID} = require('node:crypto');
 const ImportPipeline = require('../../shared/import-pipeline.cjs');
 function shortcutFor(input) {
   if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return null;
+  if (!input.shift && !input.isComposing && (input.key === 'k' || input.key === 'K')) return 'search';
   if (input.key === 'Enter') return 'run';
   if (input.key === '=' || input.key === '+') return 'in';
   if (input.key === '-') return 'out';
@@ -199,7 +200,7 @@ async function connect() {
       comfyView.webContents.on('before-input-event',(event,input)=>{
         const r=shortcutFor(input); if(!r)return;
         event.preventDefault();
-        if(r==='run'){if(!input.isAutoRepeat&&!input.isComposing&&!overlay)notify({shortcut:'run'});return;}
+        if(r==='run'||r==='search'){if(!input.isAutoRepeat&&!input.isComposing&&!overlay)notify({shortcut:r});return;}
         const wc=comfyView.webContents; const z=r==='reset'?1:Math.min(2,Math.max(0.5,Math.round((wc.getZoomFactor()+(r==='in'?0.1:-0.1))*10)/10));
         wc.setZoomFactor(z); notify({message:`编辑器缩放 ${Math.round(z*100)}%`});
       });

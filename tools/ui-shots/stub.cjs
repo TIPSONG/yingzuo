@@ -56,6 +56,7 @@ function installFixture(fx, opts) {
     'settings.setCredential': async n => { fx['settings.get'].credentials.configured[n] = true; return fx['settings.get'].credentials; },
     'settings.removeCredential': async n => { fx['settings.get'].credentials.configured[n] = false; return fx['settings.get'].credentials; },
     'assets.get': id => asset(id),
+    'assets.recent': limit => fx['assets.list'].items.slice(0, limit),
     'assets.thumbnail': id => ({dataUrl: asset(id).fixtureImage}),
     'assets.favorites': ({offset = 0, limit = 100, layout} = {}) => {
       const all = fx['assets.favorites'].items, items = all.slice(offset, offset + limit);

@@ -33,11 +33,13 @@ const apiMethods = new Set(Object.entries(groups).flatMap(([group, methods]) => 
 const desktopRoot = path.resolve(__dirname, '..');
 const staticFiles = new Map([
   ...['workbench.js', 'workbench.css', 'ui/shell.css', 'ui/acceptance.css', 'ui/acceptance-canvas.js', 'ui/acceptance-bridge.js',
+    'ui/studio.css', 'ui/studio.js', 'ui/editor.css', 'ui/library.css',
     'ui/shell.js', 'ui/tasks.js', 'ui/templates.js', 'ui/online.js', 'ui/updates.js', 'ui/assets.js', 'ui/resources.js', 'ui/video.js', 'ui/video.css',
   ].map(file => ['/' + file, path.join(desktopRoot, file)]),
   ['/assets/mark.svg', path.join(desktopRoot, '..', 'assets', 'mark.svg')],
+  ['/assets/studio-night.png', path.join(desktopRoot, '..', 'assets', 'studio-night.png')],
 ]);
-const mime = {'.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml'};
+const mime = {'.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png'};
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const headers = {'Content-Security-Policy': csp, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer'};
 const loginHtml = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>映作 · 浏览器验收</title><main><h1>映作浏览器验收</h1><p id="message">请使用验收启动器提供的配对链接。</p></main><script src="/pair.js"></script></html>';

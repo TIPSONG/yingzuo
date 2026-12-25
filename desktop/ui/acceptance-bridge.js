@@ -154,7 +154,8 @@
   window.yingzuo = Object.freeze(grouped);
 
   document.title = '映作 · 浏览器验收';
-  q('.titlebar-sub').textContent = '浏览器验收 · 独立工作区';
+  q('.titlebar-sub').textContent = '浏览器验收';
+  q('.studio-brand').title = '浏览器验收 · 独立工作区';
   // 浏览器只开放已登记的验收动作；所有限制也由服务端校验。
   const controls = {
     'tasks.run': '#run-task', 'tasks.runBatch': '#run-batch', 'tasks.enhance': '#run-enhance',

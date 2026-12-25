@@ -6,15 +6,17 @@ const {esc, call, modal, swallow, toast, showPage} = S;
 const q = sel => document.querySelector(sel);
 const form = q('#clip-form'), prompt = q('#clip-prompt'), fields = q('#clip-inputs');
 const runButton = q('#clip-run'), planButton = q('#clip-plan'), note = q('#clip-note');
+const aspect = q('#clip-aspect'), presets = [...form.querySelectorAll('[data-ratio]')];
+const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const labels = {disabled: '未配置', offline: '未启动', starting: '启动中', ready: '就绪', busy: '运行中', error: '连接异常'};
 const taskLabels = {queued: '已排队', paused: '已暂停', preparing: '准备中', submitting: '提交中', submitted: '已提交', running: '生成中',
   reconciling: '核对中', unknown: '待核对', failed: '失败', cancelled: '已取消', succeeded: '已完成'};
 const controls = ['#home-video', '#detail-video', '#clip-service'];
 const media = {first: null, last: null, refs: []};
 let state, mode = 't2v', operating = false, submitting = false, canStart = false;
-let statusSeq = 0, recentSeq = 0, recentTimer, statusTimer, pickBusy = false;
+let statusSeq = 0, recentSeq = 0, recentTimer, statusTimer, pickBusy = false, renderedRows;
 const enabledPages = new Set(['home', 'services', 'video']);
-function hint(text = '预检会计算实际尺寸、时长和帧数，不会生成视频。', error = false) {
+function hint(text = '预检可查看实际尺寸、时长和帧数，不生成视频。', error = false) {
   note.textContent = text;
   note.dataset.error = String(error);
 }
@@ -25,7 +27,7 @@ function buttons() {
   const auto = state?.autoStart && (offline || state?.state === 'starting');
   runButton.disabled = !!(operating || submitting || !configured || !(state?.ready || launch || auto));
   planButton.disabled = !!(operating || submitting || !configured || !(state?.ready || launch));
-  runButton.textContent = submitting ? '处理中…' : launch && !auto ? '启动并生成' : '加入队列';
+  runButton.querySelector('span').textContent = submitting ? '处理中…' : launch && !auto ? '启动并生成' : '加入队列';
   fields.disabled = submitting;
   for (const b of form.querySelectorAll('[data-clip-mode]')) b.disabled = submitting;
 }
@@ -42,12 +44,15 @@ function displayStatus(s) {
     const el = q(sel), isPage = sel === '#clip-service';
     el.hidden = !isPage && !s.configured;
     if (el.hidden) continue;
-    const html = `<h3>FreeVideo <span class="badge ${kind}">${esc(labels[s.state] ?? '未确认')}</span></h3>
-      <p class="clip-help">${esc(detail)}</p><div class="clip-service-actions">
-      ${!isPage ? '<button data-vop="create">视频创作</button>' : ''}
-      ${s.state === 'offline' && canStart ? '<button data-vop="start">启动 FreeVideo</button>' : ''}
-      ${owned && canStart ? `<button data-vop="stop" ${s.busy ? 'disabled' : ''}>停止服务</button>` : ''}
-      ${isPage || !s.ready ? '<button data-vop="settings">视频设置</button>' : ''}</div>`;
+    const home = sel === '#home-video';
+    if (home) el.title = detail || '';
+    const title = isPage ? `<span class="clip-engine">${icon('video')}FreeVideo</span>` : home ? icon('video') + 'FreeVideo' : 'FreeVideo';
+    const html = `<h3>${title} <span class="badge ${kind}">${esc(labels[s.state] ?? '未确认')}</span></h3>
+      ${home ? '' : `<p class="clip-help">${esc(detail)}</p>`}<div class="${home ? 'actions' : 'clip-service-actions'}">
+      ${!isPage ? `<button data-vop="create">${home ? '创作' : '视频创作'}</button>` : ''}
+      ${s.state === 'offline' && canStart ? `<button data-vop="start">${isPage ? icon('play') : ''}${home ? '启动' : '启动 FreeVideo'}</button>` : ''}
+      ${owned && canStart ? `<button data-vop="stop" ${s.busy ? 'disabled' : ''}>${home ? '停止' : '停止服务'}</button>` : ''}
+      ${home || isPage || !s.ready ? `<button data-vop="settings">${isPage ? icon('settings') : ''}${home ? '设置' : '视频设置'}</button>` : ''}</div>`;
     if (el.innerHTML !== html) el.innerHTML = html;
     if (operating) for (const b of el.querySelectorAll('[data-vop="start"],[data-vop="stop"]')) b.disabled = true;
   }
@@ -81,7 +86,41 @@ function scheduleRefresh() {
   clearTimeout(statusTimer);
   if (enabledPages.has(S.page)) statusTimer = setTimeout(refresh, 200);
 }
-const empty = '<div class="clip-empty"><svg viewBox="0 0 40 32" width="40" height="32" fill="none" stroke="currentColor" aria-hidden="true"><rect x="2" y="2" width="36" height="28" rx="5"/><path d="M16 10l10 6-10 6z" fill="currentColor"/><path d="M7 2v28M33 2v28" stroke-dasharray="3 4"/></svg>还没有视频<br>提交后可以在这里查看进度和成片。</div>';
+const empty = `<div class="clip-empty">
+  <svg viewBox="0 0 164 86" width="164" height="86" fill="none" stroke="currentColor" aria-hidden="true">
+    <g stroke-linejoin="round"><rect x="32" y="18" width="94" height="58" rx="7" transform="rotate(-9 79 47)" opacity=".32"/>
+    <rect x="36" y="13" width="94" height="58" rx="7" fill="var(--panel2)"/>
+    <path d="M36 22h94M36 62h94" opacity=".5"/><path d="M43 18h80M43 66h80" stroke-width="3" stroke-dasharray="5 4" opacity=".6"/>
+    <circle cx="83" cy="42" r="13" fill="var(--panel)"/><path d="M80 36l9 6-9 6z" fill="var(--accent)" stroke="none"/>
+    <path d="M14 32h11m-5-6v12m117 29h10m-5-5v10M134 7h6m-3-3v6" stroke="var(--accent)" opacity=".7"/></g>
+  </svg><strong>还没有视频</strong><span>提交后，在这里查看进度和成片。</span></div>`;
+
+// 只在桌面为最近一条已登记的成片加载封面。进度刷新时不重建播放器，离开页面即释放。
+function showCover(tasks) {
+  const host = q('.clip-recent'), previous = host.querySelector('.clip-cover');
+  const task = location.protocol === 'yingzuo:' && location.host === 'app'
+    ? tasks.find(t => t.state === 'succeeded' && /^[a-f0-9]{20}$/.test(t.assetId)) : null;
+  if (previous && task?.assetId === previous.dataset.clipResult) return;
+  if (previous) {
+    const video = previous.querySelector('video');
+    previous.remove();
+    video.removeAttribute('src');
+    video.load();
+  }
+  if (!task) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.hidden = true;
+  button.className = 'clip-cover';
+  button.dataset.clipResult = task.assetId;
+  button.setAttribute('aria-label', `查看成片 #${task.seq}`);
+  button.innerHTML = `<video preload="metadata" muted playsinline aria-hidden="true"></video>${icon('play')}<span>#${esc(task.seq)}</span>`;
+  q('#clip-list').before(button);
+  const video = button.querySelector('video');
+  video.addEventListener('loadeddata', () => { button.hidden = false; }, {once: true});
+  video.addEventListener('error', () => { button.hidden = true; }, {once: true});
+  video.src = '/video/' + task.assetId;
+}
 function recent(delay = 100) {
   clearTimeout(recentTimer);
   if (S.page !== 'video') return;
@@ -93,16 +132,20 @@ function recent(delay = 100) {
       const rows = tasks.map(t => {
         const percent = t.state === 'running' && t.progress?.max > 0 ? Math.min(100, Math.max(0, Math.round(t.progress.value * 100 / t.progress.max))) : null;
         const details = [taskLabels[t.state], percent == null ? '' : percent + '%', t.width && t.height ? `${t.width}×${t.height}` : '', t.seconds ? `${Number(t.seconds.toFixed(2))} 秒` : ''].filter(Boolean);
-        return `<div class="clip-item"><div><strong>#${esc(t.seq)} · ${esc(t.title?.replace(/^FreeVideo · /, '') || '视频')}</strong><small>${esc(details.join(' · '))}</small>
+        return `<div class="clip-item" data-task-state="${esc(t.state)}" data-clip-seq="${esc(t.seq)}">
+          <div><strong>${esc(t.title?.replace(/^FreeVideo · /, '') || '视频')} <span>#${esc(t.seq)}</span></strong>
+            <small>${esc(details.join(' · '))}</small></div>
+          ${t.assetId ? `<button data-clip-result="${esc(t.assetId)}">${icon('play')}查看成片</button>` : '<button data-vop="queue">查看队列</button>'}
           ${percent !== null ? `<progress max="100" value="${percent}" aria-label="生成进度"></progress>` : ''}
-          ${t.error ? `<small class="err">${esc(t.error)}</small>` : ''}</div>
-          ${t.assetId ? `<button data-clip-result="${esc(t.assetId)}">查看成片</button>` : '<button data-vop="queue">查看队列</button>'}</div>`;
+          ${t.error ? `<small class="err">${esc(t.error)}</small>` : ''}</div>`;
       }).join('') || empty;
+      showCover(tasks);
       const list = q('#clip-list');
-      if (rows !== list.innerHTML) {
-        const focused = list.contains(document.activeElement) && document.activeElement.dataset.clipResult;
+      if (rows !== renderedRows) {
+        const focused = list.contains(document.activeElement) && document.activeElement.closest('.clip-item')?.dataset.clipSeq;
         list.innerHTML = rows;
-        if (focused) [...list.querySelectorAll('[data-clip-result]')].find(b => b.dataset.clipResult === focused)?.focus({preventScroll: true});
+        renderedRows = rows;
+        if (focused) [...list.children].find(row => row.dataset.clipSeq === focused)?.querySelector('button')?.focus({preventScroll: true});
       }
       if (tasks.some(t => ['queued','submitting','preparing','submitted','running','reconciling'].includes(t.state) ||
           (t.state === 'succeeded' && !t.assetId && Date.now() - Date.parse(t.finishedAt) < 60000))) recent(2500);
@@ -118,24 +161,28 @@ async function picture(el, id) {
 function slot(key, title, asset) {
   const label = asset ? '更换' + title + ' · ' + asset.name : '选择' + title;
   return `<div class="clip-slot"><button type="button" class="clip-add" data-pick-clip="${key}" title="${esc(label)}" aria-label="${esc(label)}">
-    ${asset ? `<span data-clip-thumb="${esc(asset.id)}">${esc(title)}</span><span class="clip-chip">${esc(title)}</span>` : `<b>＋</b>${esc(title)}`}</button>
+    ${asset ? `<span data-clip-thumb="${esc(asset.id)}">${esc(title)}</span><span class="clip-chip">${esc(title)}</span>` : `${icon('image')}添加${esc(title)}`}</button>
     ${asset ? `<button class="clip-remove" type="button" data-remove-clip="${key}" aria-label="移除${esc(title)}">×</button>` : ''}</div>`;
 }
 function renderMedia() {
-  q('#clip-frames').innerHTML = slot('first', '首帧', media.first) + slot('last', '尾帧', media.last);
-  q('#clip-refs').innerHTML = media.refs.map((a, i) => slot(i, '参考 ' + (i + 1), a)).join('') +
-    (media.refs.length < 32 ? `<button type="button" data-pick-clip="refs">＋ 参考图（${media.refs.length}/32）</button>` : '');
+  q('#clip-frames').innerHTML = slot('first', '首帧', media.first) + slot('last', '尾帧', media.last) +
+    `<button type="button" data-swap-frames title="交换首帧和尾帧" aria-label="交换首帧和尾帧" ${media.first || media.last ? '' : 'disabled'}>
+      <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg></button>`;
+  q('#clip-refs').innerHTML = media.refs.map((a, i) => slot(i, '参考 ' + (i + 1), a)).join('');
+  q('#clip-ref-count').textContent = media.refs.length + ' / 32';
+  q('[data-pick-clip="refs"]').hidden = media.refs.length >= 32;
   for (const el of form.querySelectorAll('[data-clip-thumb]')) picture(el, el.dataset.clipThumb).catch(swallow);
 }
 function setMode(value) {
   mode = value;
   for (const b of form.querySelectorAll('[data-clip-mode]')) b.setAttribute('aria-pressed', String(b.dataset.clipMode === value));
   q('#clip-media').hidden = mode !== 'i2v';
+  fields.scrollTop = 0;
   if (mode === 'i2v') renderMedia();
   hint();
 }
 async function pickImage() {
-  const picked = await modal(`<div class="clip-choice"><h3>选择图片</h3><div class="actions"><button data-local class="primary">从本机选择…</button>
+  const picked = await modal(`<div class="clip-choice"><h3>选择图片</h3><div class="actions"><button data-local class="primary">${icon('upload')}从本机选择</button>
     <small>或从已生成的作品中选择</small></div><input type="search" placeholder="搜索图片名称或提示词" aria-label="搜索图片">
     <div class="clip-grid"></div><div class="actions"><button data-prev>上一页</button><button data-next>下一页</button><button data-close>取消</button></div></div>`,
     (back, done) => {
@@ -169,16 +216,33 @@ async function pickImage() {
   return file.cancelled ? null : {id: 'ref:' + file.id, name: file.name};
 }
 function updateFields() {
-  const manual = q('#clip-aspect').value === 'custom';
+  const manual = aspect.value === 'custom';
+  const preset = presets.some(button => button.dataset.ratio === aspect.value);
+  for (const b of presets) b.setAttribute('aria-pressed', String(b.dataset.ratio === aspect.value));
+  q('#clip-aspect-label').textContent = preset ? '更多' : manual ? '自定义' : aspect.value;
+  aspect.parentElement.classList.toggle('selected', !preset);
   for (const el of [q('#clip-width'), q('#clip-height')]) { el.disabled = !manual; el.parentElement.hidden = !manual; }
   q('#clip-count').textContent = prompt.value.length.toLocaleString() + ' / 20,000';
   hint();
 }
 form.addEventListener('input', updateFields);
-form.addEventListener('change', updateFields);
+form.addEventListener('change', e => {
+  updateFields();
+  if (e.target === aspect && aspect.value === 'custom') q('.clip-options').scrollIntoView({block: 'nearest'});
+});
 form.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || submitting || pickBusy) return;
   if (b.dataset.clipMode) return setMode(b.dataset.clipMode);
+  if (b.dataset.ratio) {
+    aspect.value = b.dataset.ratio;
+    return updateFields();
+  }
+  if (b.hasAttribute('data-swap-frames')) {
+    [media.first, media.last] = [media.last, media.first];
+    renderMedia(); hint();
+    q('[data-swap-frames]').focus({preventScroll: true});
+    return;
+  }
   const key = b.dataset.pickClip ?? b.dataset.removeClip;
   if (!key) return;
   pickBusy = true;
@@ -197,9 +261,9 @@ function request() {
   const values = {prompt: prompt.value.trim(), seconds: q('#clip-seconds').valueAsNumber, quality: q('#clip-quality').value};
   if (!values.prompt) throw new Error('请填写画面描述。');
   if (q('#clip-seed').value) values.seed = q('#clip-seed').valueAsNumber;
-  if (q('#clip-aspect').value === 'custom') {
+  if (aspect.value === 'custom') {
     values.width = q('#clip-width').valueAsNumber; values.height = q('#clip-height').valueAsNumber;
-  } else values.aspect = q('#clip-aspect').value;
+  } else values.aspect = aspect.value;
   if (mode === 'i2v') {
     if (media.first) values.firstAssetId = media.first.id;
     if (media.last) values.lastAssetId = media.last.id;
@@ -249,11 +313,7 @@ document.addEventListener('click', async e => {
     if (result) return await S.openVideoResult(result.dataset.clipResult, result);
     if (op === 'create') return S.openVideo();
     if (op === 'assets' || op === 'queue') return showPage(op);
-    if (op === 'settings') {
-      showPage('settings');
-      q('[data-key="freevideo.root"]')?.scrollIntoView({block: 'center'});
-      return;
-    }
+    if (op === 'settings') return showPage('settings', {settingsSection:'video'});
     if (op === 'start' || op === 'stop') return await operate(op);
     if (op === 'refresh' || e.target.closest('#home-refresh, #logs-refresh')) { recent(0); await refresh(); }
   } catch (error) { swallow(error); }
@@ -261,6 +321,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('yingzuo-page', () => {
   if (enabledPages.has(S.page)) refresh();
   if (S.page === 'video') recent(0);
+  else { clearTimeout(recentTimer); showCover([]); }
 });
 yz.events.subscribe(event => {
   if (event.type === 'services.video' || event.type === 'settings.changed') scheduleRefresh();

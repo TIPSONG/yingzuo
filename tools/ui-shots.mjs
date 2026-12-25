@@ -14,9 +14,9 @@ const stubSource = require('./ui-shots/stub.cjs');
 const {seedPage} = require('./ui-shots/seed.cjs');
 export const VIEWPORT = {width: 1440, height: 960, deviceScaleFactor: 1};
 export const VARIANTS = [['default', 'dark', 'default'], ['light', 'light', 'default'], ['nasa', 'dark', 'nasa-punk'], ['nasa-light', 'light', 'nasa-punk']];
-export const SCENARIOS = ['home', 'create', 'create-start', 'templates', 'online', 'assets', 'assets-empty', 'favorites', 'assets-viewer', 'resources', 'queue', 'services', 'settings', 'settings-lower'];
+export const SCENARIOS = ['home', 'create', 'create-start', 'video', 'templates', 'online', 'assets', 'assets-empty', 'favorites', 'assets-viewer', 'resources', 'queue', 'services', 'settings', 'settings-lower'];
 const selectors = {
-  home: '#data-info .row', create: '#empty', 'create-start': '#start', templates: '#tpl-list .task',
+  home: '#data-info .row', create: '#empty', 'create-start': '#start', video: '#clip-service .clip-engine', templates: '#tpl-list .task',
   online: '#dl-list p', assets: '#as-grid .asset-card', 'assets-empty': '#as-grid .empty-state',
   favorites: '#as-board .cell', 'assets-viewer': '.viewer .stage img', resources: '#rs-models details',
   queue: '#queue-list .task', services: '#service-detail .card', settings: '#settings-form [data-key="comfy.root"]', 'settings-lower': '#credentials input',
@@ -92,7 +92,7 @@ function sourceEvidence() {
   const files = [];
   const walk = dir => { for (const name of fs.readdirSync(dir).sort()) { const file = path.join(dir, name); if (fs.statSync(file).isDirectory()) walk(file); else files.push(file); } };
   walk(path.join(root, 'desktop/ui')); walk(path.join(root, 'tools/ui-shots'));
-  for (const file of ['desktop/workbench.html', 'desktop/workbench.js', 'desktop/workbench.css', 'tools/ui-shots.mjs', 'assets/mark.svg', ...fixtures['assets.list'].items.map(a => a.fixtureImage.replace(/^\//, ''))]) files.push(path.join(root, file));
+  for (const file of ['desktop/workbench.html', 'desktop/workbench.js', 'desktop/workbench.css', 'tools/ui-shots.mjs', 'assets/mark.svg', 'assets/studio-night.png', ...fixtures['assets.list'].items.map(a => a.fixtureImage.replace(/^\//, ''))]) files.push(path.join(root, file));
   const hashes = Object.fromEntries(files.sort().map(file => [path.relative(root, file).replaceAll('\\', '/'), createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
   const git = args => { try { return execFileSync('git', ['-c', `safe.directory=${root}`, '-C', root, ...args], {stdio: ['ignore', 'pipe', 'ignore']}).toString().trim(); } catch { return null; } };
   return {head: git(['rev-parse', 'HEAD']), sourceDirty: !!git(['status', '--porcelain', '--', ...Object.keys(hashes)]), sourceHash: createHash('sha256').update(JSON.stringify(hashes)).digest('hex'), sourceFiles: hashes};
