@@ -216,7 +216,8 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
   };
   tasks.secure = redactSnapshot;
   const resolveSecrets = prompt => SF.resolveSecrets(prompt, async name => credentials?.get(name) ?? null).catch(e => { throw new AppError(CODES.CREDENTIAL_UNAVAILABLE, e.message, {details: {missing: e.missing}}); });
-  const enqueue = spec => queue.enqueue({...spec, snapshot: redactSnapshot(spec.snapshot)});
+  // TaskRepository 对普通、批量和重试任务统一脱敏。这里不重复遍历大型工作流。
+  const enqueue = spec => queue.enqueue(spec);
   /** S05：唯一的生产提交入口。其他服务（快捷使用等）只能经此提交，统一套用工作流身份、输出前缀、参考图与敏感字段政策。 */
   const submissions = {
     /** 从已编译标签和最终 API 图生成任务（不直接接触 queue/仓库）。 */
@@ -228,7 +229,7 @@ function createTaskService({graphPolicy = null, credentials = null, db, layout, 
       return enqueue({kind, workflowId: workflowIdOf(c), inputRevision: c.revision, snapshot: snapshotFor(c, p.prompt, {references: refsForRun(c.tabId, references), params, meta: {...(p.prefix ? {outputPrefix: p.prefix} : {}), ...formIdentity(c, form, p.prompt), ...meta}})});
     },
     enqueue,
-    enqueueGroup: specs => queue.enqueueGroup(specs.map(sp => ({...sp, snapshot: redactSnapshot(sp.snapshot)}))),
+    enqueueGroup: specs => queue.enqueueGroup(specs),
   };
 
   /* ---------- D04/PR11-R10：模板自定义表单进入正式运行 ---------- */

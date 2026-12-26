@@ -66,9 +66,13 @@ const MIGRATIONS = [
 // tasks_state 以 state 开头，无法直接按全局 seq 取最近任务或分配下一个序号。
 const QUERY_INDEXES = `
   CREATE INDEX IF NOT EXISTS tasks_seq ON tasks(seq DESC);
+  CREATE INDEX IF NOT EXISTS tasks_kind_seq ON tasks(kind, seq DESC);
   CREATE INDEX IF NOT EXISTS tasks_prompt_id ON tasks(comfy_prompt_id) WHERE comfy_prompt_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS task_events_origin ON task_events(data, id DESC, task_id)
     WHERE from_state IS NULL AND data IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS assets_visible_recent ON assets(mtime DESC, id) WHERE missing = 0;
+  CREATE INDEX IF NOT EXISTS assets_video_task ON assets(task_id)
+    WHERE kind = 'video' AND root_id = 'output' AND missing = 0;
 `;
 
 class Database {

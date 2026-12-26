@@ -17,6 +17,8 @@ const idFor = p => crypto.createHash('sha1').update(canonical(p)).digest('hex').
 const tick = () => new Promise(r => setImmediate(r));
 const isGone = error => error.code === 'ENOENT' || error.code === 'ENOTDIR';
 const matchesStat = (row, st) => row.file_size === st.size && row.mtime === st.mtimeMs;
+const pageLimit = value => Math.max(1, Math.min(200, Number(value) || 50));
+const MAX_SCAN_BATCH = 128;
 
 class AssetIndex {
   /** roots: () => [{id, path}]；sharp 可注入（测试或缺少原生模块时为 null，缩略图返回 UNSUPPORTED）。 */
@@ -132,7 +134,7 @@ class AssetIndex {
               unseen.delete(id); stats.seen++;
               pending.push({file: full, id});
               const reportProgress = ++n % this.batch === 0;
-              if (pending.length >= 128 || reportProgress) {
+              if (pending.length >= MAX_SCAN_BATCH || reportProgress) {
                 stats.indexed += await this._scanBatch(pending, {rootId: root.id, signal});
                 pending = [];
               }
@@ -141,7 +143,25 @@ class AssetIndex {
           }
           if (pending.length) stats.indexed += await this._scanBatch(pending, {rootId: root.id, signal});
         }
+        // 目录被清空时，缺失核对也要分批让出主线程。每批在同一轮内复查文件并写入，
+        // 避免覆盖批次之间由任务或监视器重新登记的作品。
+        const missing = [];
+        const flushMissing = () => {
+          if (!missing.length) return;
+          const updated = this.db.run(`UPDATE assets SET missing = 1 WHERE root_id = ? AND missing = 0 AND id IN (${missing.map(() => '?').join(',')})`, root.id, ...missing);
+          stats.missing += Number(updated.changes);
+          missing.length = 0;
+        };
+        const batchSize = Math.min(this.batch || MAX_SCAN_BATCH, MAX_SCAN_BATCH);
+        let checked = 0;
         for (const [id, file] of unseen) {
+          if (checked >= batchSize) {
+            flushMissing();
+            checked = 0;
+            await tick();
+          }
+          if (signal?.aborted) throw new AppError(CODES.CANCELLED, '扫描已取消。');
+          checked++;
           try {
             if (isInside(root.path, file, this.platform) && fs.lstatSync(file, {throwIfNoEntry: false})?.isFile()) {
               // 文件可能刚刚恢复。只保留扫描可达的普通文件，目录链接仍遵循上面的遍历规则。
@@ -151,9 +171,9 @@ class AssetIndex {
           } catch (e) {
             if (!isGone(e)) { stats.errors.push({path: file, reason: e.message}); continue; }
           }
-          const updated = this.db.run('UPDATE assets SET missing = 1 WHERE id = ? AND root_id = ? AND missing = 0', id, root.id);
-          stats.missing += Number(updated.changes);
+          missing.push(id);
         }
+        flushMissing();
       }
       return stats;
     };
@@ -181,7 +201,7 @@ class AssetIndex {
 
   /** 分页查询：搜索路径与生成信息；可按格式、根、任务、是否包含缺失筛选。 */
   list({offset = 0, limit = 50, query = '', format = null, rootId = null, taskId = null, kind = null, includeMissing = false, favoritesOnly = false, generatedOnly = false} = {}) {
-    limit = Math.max(1, Math.min(200, Number(limit) || 50)); offset = Math.max(0, Number(offset) || 0);
+    limit = pageLimit(limit); offset = Math.max(0, Number(offset) || 0);
     const where = [], params = [];
     if (!includeMissing) where.push('missing = 0');
     if (format) { where.push('format = ?'); params.push(format); }
@@ -199,7 +219,10 @@ class AssetIndex {
     const items = this.db.all(`SELECT * FROM assets ${clause} ORDER BY mtime DESC, id LIMIT ? OFFSET ?`, ...params, limit, offset).map(r => this.summary(r));
     return {total, offset, limit, items, nextOffset: offset + items.length < total ? offset + items.length : null};
   }
-  recent(limit = 24) { return this.list({limit}).items; }
+  recent(limit = 24) {
+    // 首页不需要分页总数，大图库也只读取可见的前几条。
+    return this.db.all('SELECT * FROM assets WHERE missing = 0 ORDER BY mtime DESC, id LIMIT ?', pageLimit(limit)).map(r => this.summary(r));
+  }
   summary(r) {
     const m = JSON.parse(r.metadata || '{}');
     return {id: r.id, path: r.canonical_path, name: path.basename(r.canonical_path), rootId: r.root_id, kind: r.kind, format: r.format, size: r.file_size, mtime: r.mtime, missing: !!r.missing, taskId: r.task_id, source: r.source, width: m.dimensions?.width ?? null, height: m.dimensions?.height ?? null, seed: m.generation?.seed ?? null};

@@ -8,6 +8,7 @@ const {parseQueue, parseHistoryEntry, nodeErrorList} = require('../adapters/comf
 const {planBatch} = require('../../shared/batch-plan.cjs');
 const {TERMINAL_STATES} = require('../../shared/schema.cjs');
 const ACTIVE = ['preparing', 'submitting', 'submitted', 'running', 'reconciling'];
+const SOCKET_EVENTS = new Set(['execution_start', 'progress', 'executing', 'execution_cached']);
 const isVideoId = id => typeof id === 'string' && id.length <= 120 && /^freevideo:[A-Za-z0-9_-]+$/.test(id);
 function assertSnapshot(kind, snapshot) {
   if (kind === 'freevideo') {
@@ -40,7 +41,8 @@ class QueueService {
   /** R19：整组在同一数据库事务中登记；任一项失败整组不登记。 */
   enqueueGroup(specs) {
     for (const sp of specs) assertSnapshot(sp.kind, sp.snapshot);
-    const created = this.tasks.db.transaction(() => specs.map(({kind = 'generate', workflowId, snapshot, inputRevision, groupId = null}) => this.tasks.create({kind, workflowId, snapshot, inputRevision, clientId: this.clientId, groupId})));
+    const created = this.tasks.createGroup(specs.map(({kind, workflowId, snapshot, inputRevision, groupId}) =>
+      ({kind, workflowId, snapshot, inputRevision, clientId: this.clientId, groupId})));
     this.kick();
     return created;
   }
@@ -68,12 +70,8 @@ class QueueService {
   releasePauses(reason) { for (const [id, r] of [...this.leases]) if (r === reason) this.leases.delete(id); this.events?.emit('queue.state', null, this.state()); this.kick(); }
   pause() { this.paused = true; this.events?.emit('queue.state', null, this.state()); }
   resume() {
+    this.tasks.setPendingPaused(false, '继续');
     this.paused = false;
-    for (;;) {
-      const page = this.tasks.list({states: ['paused'], limit: 1000});
-      if (!page.length) break;
-      for (const t of page.reverse()) this.tasks.transition(t.id, 'queued', {reason: '继续'});
-    }
     this.events?.emit('queue.state', null, this.state()); this.kick();
   }
   state() { return {paused: this.paused, holds: [...this.leases.values()], runningTaskId: this.running, external: [...this.external.values()], waiting: this.waiting}; }
@@ -375,12 +373,10 @@ class QueueService {
   /** 启动恢复（Q10）：未提交 → paused；提交中/已提交 → 核对。 */
   /** R12/D08：返回的 Promise 即 ready；恢复期间 pump 等待。存量后端任务独立跟踪到终态，不依赖新任务或“继续”。 */
   recoverOnStartup() {
+    if (this.tasks.db?.readonly) { this.paused = true; return this.ready; }
     // 同步阶段：只暂停此刻已存在的未提交任务（恢复期间新建的任务保持排队，等 ready 后提交）
-    for (;;) {
-      const before = this.tasks.list({states: ['queued', 'preparing'], limit: 1000});
-      if (!before.length) break;
-      for (const t of before) this.tasks.transition(t.id, 'paused', {reason: '应用重启：未提交任务暂停，等待继续'});
-    }
+    try { this.tasks.setPendingPaused(true, '应用重启：未提交任务暂停，等待继续'); }
+    catch (error) { this.paused = true; throw error; }
     const stale = this.tasks.list({states: ['submitting', 'submitted', 'running', 'reconciling'], limit: 100});
     if (this.tasks.list({states: ['paused'], limit: 1}).length) this.paused = true;
     this.ready = (async () => {
@@ -478,14 +474,22 @@ class QueueService {
   /* ---------- WebSocket 事件（Q05） ---------- */
   handleSocketEvent(message) {
     const d = message?.data ?? {}, pid = d.prompt_id;
-    if (!pid) return;
+    if (!pid || !SOCKET_EVENTS.has(message.type)) return;
     const task = this.tasks.byPromptId(pid);
     if (task?.kind === 'freevideo') return; // 默认图像后端的 WS 不能改变独立视频任务。
     if (!task) { if (['execution_start', 'executing'].includes(message.type)) this.events?.emit('queue.external', pid, {type: message.type}); return; }
+    // history 可能先于最后一条 WS 消息到达。迟到的进度不能覆盖终态或干扰失联核对。
+    if (task.state !== 'submitted' && task.state !== 'running') return;
     if (message.type === 'execution_start' && task.state === 'submitted') this.tasks.transition(task.id, 'running', {reason: 'WebSocket: execution_start'});
-    else if (message.type === 'progress') this.tasks.setProgress(task.id, {node: d.node ?? null, value: d.value, max: d.max});
-    else if (message.type === 'executing' && d.node) this.tasks.setProgress(task.id, {node: d.node, value: null, max: null});
     else if (message.type === 'execution_cached') this.events?.emit('tasks.progress', task.id, {progress: {cachedNodes: d.nodes ?? []}});
+    else if (message.type === 'progress' || (message.type === 'executing' && d.node)) {
+      const progress = message.type === 'progress'
+        ? {node: d.node ?? null, value: d.value, max: d.max}
+        : {node: d.node, value: null, max: null};
+      const last = task.progress;
+      if (last && last.node === progress.node && last.value === progress.value && last.max === progress.max) return;
+      this.tasks.setProgress(task.id, progress);
+    }
     // 成功/错误/中断事件只作为“去查 history”的提示；终态由 follow() 依据 history 写入。
   }
 }
