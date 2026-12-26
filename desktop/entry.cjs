@@ -28,7 +28,7 @@ if (target) {
   } else if (!app.isPackaged) app.setPath('userData', path.join(path.resolve(__dirname, '..'), '.local', 'electron-profile'));
   if (!app.requestSingleInstanceLock({webuiAction: stop ? 'stop' : 'pair'}) || stop) { app.quit(); return; }
   // Electron requires scheme privileges before ready, including during an asynchronous backup restore.
-  protocol.registerSchemesAsPrivileged([{scheme: 'yingzuo', privileges: {standard: true, secure: true, supportFetchAPI: true, corsEnabled: true}}]);
+  protocol.registerSchemesAsPrivileged([{scheme: 'yingzuo', privileges: {standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true}}]);
   if (webui) {
     try { require('./main.cjs'); } catch (error) { console.error(error.message); app.exit(1); }
   }

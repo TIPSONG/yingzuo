@@ -8,23 +8,35 @@ function status(message,error=false){$('#status').textContent=message;$('#status
 function reportBounds(){const rect=$('#editor-portal').getBoundingClientRect();api.setBounds({x:rect.x,y:rect.y,width:rect.width,height:rect.height});}
 function renderState(){
  const tab=current.tabs.find(t=>t.id===current.activeId);
- const tabsHtml=current.tabs.map(t=>`<div class="tab ${t.id===current.activeId?'active':''}"><button role="tab" aria-selected="${t.id===current.activeId}" data-tab="${escapeHtml(t.id)}" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</button><button data-close="${escapeHtml(t.id)}" aria-label="关闭 ${escapeHtml(t.title)}">×</button></div>`).join('');
- if(tabsHtml!==renderedTabs){$('#tabs').innerHTML=tabsHtml;renderedTabs=tabsHtml;}
+ const tabsHtml=current.tabs.map(t=>`<div class="tab ${t.id===current.activeId?'active':''}"><button role="tab" aria-selected="${t.id===current.activeId}" data-tab="${escapeHtml(t.id)}" title="${escapeHtml(t.title)}"><svg class="ui-icon" aria-hidden="true"><use href="#i-${t.mode==='parameters'?'form':'graph'}"/></svg><span>${escapeHtml(t.title)}</span></button><button data-close="${escapeHtml(t.id)}" aria-label="关闭 ${escapeHtml(t.title)}">×</button></div>`).join('');
+ if(tabsHtml!==renderedTabs){
+  $('#tabs').innerHTML=tabsHtml;
+  renderedTabs=tabsHtml;
+  $('#tabs .tab.active')?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+ }
  $('#connection').textContent=current.connected?(current.transportConnected===false?'编辑器已载入 · 服务断线':'ComfyUI 已连接'):'ComfyUI 未连接';
  $('#endpoint').textContent=current.comfyUrl||'本机绘图环境';
- $('#connect').textContent=current.connected?'检查连接':'连接已有服务';
+ const connect=$('#connect');
+ connect.title=current.connected?'检查连接':'连接已有服务';
+ connect.setAttribute?.('aria-label',connect.title);
  $('#parameters').hidden=current.currentView!=='editor'||tab?.mode!=='parameters'||!current.connected;
  $('#empty').hidden=!!tab&&current.connected||current.currentView==='preview';
- document.querySelectorAll('[data-mode]').forEach(button=>{button.classList.toggle('active',button.dataset.mode===tab?.mode&&current.currentView==='editor');button.disabled=!tab||!current.connected||busy;});
+ document.querySelectorAll('[data-mode]').forEach(button=>{
+  const active=button.dataset.mode===tab?.mode&&current.currentView==='editor';
+  button.classList.toggle('active',active);
+  button.setAttribute?.('aria-pressed',String(active));
+  button.disabled=!tab||!current.connected||busy;
+ });
+ $('#rename').disabled=!tab||busy;
  $('#save').disabled=!tab||busy;$('#export').disabled=!tab||busy;$('#duplicate').disabled=!tab||busy;
  $('#fields').inert=busy;
  $('#tabs').inert=busy;$('#templates').inert=busy;
- for(const id of ['connect','import','blank','preview','editor-home'])$('#'+id).disabled=busy;
+ for(const id of ['connect','import','blank','preview','editor-home','empty-import','empty-new'])$('#'+id).disabled=busy;
  $('#refresh-fields').disabled=!tab||!current.connected||busy;
  $('#save-state').textContent=current.savedPath?`草稿：${current.savedPath}`:'独立工作副本 · 本机保存';
  if(current.currentView==='preview')$('#graph-info').textContent='A 测界面 · 保留原型预览';
  else if(snapshot&&tab)$('#graph-info').textContent=`${snapshot.graph?.nodes?.length||0} 个顶层节点 · ${snapshot.nodes?.length||0} 个已读取节点（含子图）`;
- else $('#graph-info').textContent='打开一个工作流开始验证';
+ else $('#graph-info').textContent='';
  $('#transport').textContent=current.transportConnected?'WebSocket 已连接':'WebSocket 未连接';
  document.dispatchEvent?.(new Event('yingzuo-editor-state'));
  reportBounds();
@@ -129,9 +141,48 @@ bindEditorAction($('#export'),()=>run(()=>api.exportWorkflow(),'JSON 副本已�
 bindEditorAction($('#import'),()=>run(()=>openDraft(()=>api.importWorkflow()),'已导入工作流。'));
 bindEditorAction($('#blank'),()=>run(()=>openDraft(()=>api.newBlank()),'已创建零节点工作副本。'));
 bindEditorAction($('#duplicate'),()=>{const from=current.activeId;return run(async()=>{const r=await api.duplicateTab();const to=r?.state?.activeId;if(from&&to&&to!==from)await window.yingzuo?.tasks?.copyRefs(from,to);return r;},'已创建独立副本（含参考图选择）。');});
-bindEditorAction($('#preview'),()=>run(()=>api.showPreview(),'当前是 A 测界面，点击“创作工作区”返回真实编辑器。',false));
-bindEditorAction($('#editor-home'),()=>run(()=>api.showEditor(),'已返回桌面创作工作区。'));
+bindEditorAction($('#preview'),()=>run(()=>api.showPreview(),'当前是 A 测界面，点击“图像创作”返回编辑器。',false));
+bindEditorAction($('#editor-home'),()=>run(()=>api.showEditor(),'已打开图像创作。'));
 bindEditorAction($('#refresh-fields'),()=>run(()=>api.snapshot(),'已从真实画布读取参数。').then(loadFormPanel));
+// 额外操作在标题栏下方展开，让原生画布随布局一起移动。浮层无法遮挡 WebContentsView。
+function toggleEditorTools(open){
+ $('#editor-tools').hidden=!open;
+ $('#editor-tools-toggle').setAttribute('aria-expanded',String(open));
+ reportBounds();
+}
+$('#editor-tools-toggle').addEventListener('click',()=>toggleEditorTools($('#editor-tools').hidden));
+$('#empty-new').addEventListener('click',()=>$('#new-tab').click());
+$('#empty-import').addEventListener('click',()=>$('#import').click());
+$('#tabs').addEventListener('wheel',event=>{
+ const list=event.currentTarget;
+ if(event.ctrlKey||event.shiftKey||event.deltaX||!event.deltaY||list.scrollWidth<=list.clientWidth)return;
+ event.preventDefault();
+ list.scrollLeft+=event.deltaY*(event.deltaMode===1?16:1);
+},{passive:false});
+$('#tabs').addEventListener('keydown',event=>{
+ if(event.altKey||event.metaKey||event.ctrlKey||!event.target.matches('[data-tab]'))return;
+ const items=[...event.currentTarget.querySelectorAll('[data-tab]')],index=items.indexOf(event.target);
+ const next={ArrowLeft:(index+items.length-1)%items.length,ArrowRight:(index+1)%items.length,Home:0,End:items.length-1}[event.key];
+ if(items[next]){event.preventDefault();items[next].focus();}
+});
+$('#page-create').addEventListener('click',event=>{
+ if(event.target.closest('#new-tab')){
+  if(!$('#editor-tools').hidden)toggleEditorTools(false);
+  $('#paste').focus({preventScroll:true});
+ }else if(!$('#start').hidden && event.target.closest('[data-tab],[data-close]')){
+  $('#start-close').click();
+ }
+});
+$('#page-create').addEventListener('keydown',event=>{
+ if(event.key!=='Escape'||event.isComposing)return;
+ if(!$('#start').hidden){
+  $('#start-close').click();
+  $('#new-tab').focus();
+ }else if(!$('#editor-tools').hidden){
+  toggleEditorTools(false);
+  $('#editor-tools-toggle').focus();
+ }
+});
 let fieldWrite = null;
 async function applyField(input){
  const ref=fieldRefs[Number(input.dataset.field)];if(!ref||busy)return;

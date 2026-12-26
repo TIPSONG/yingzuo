@@ -19,6 +19,12 @@ function installFixture(fx, opts) {
     return {enabled, port, running, url: running ? `http://127.0.0.1:${port}/mcp` : null, error};
   }
   const handlers = {
+    'video.status': () => opts.videoStatus ?? {configured: false, state: 'disabled', message: '请先配置 FreeVideo。'},
+    'video.recent': () => opts.videoTasks ?? [],
+    'video.start': () => (opts.videoStatus = {...opts.videoStatus, state: 'ready', ready: true, owned: true}),
+    'video.stop': () => (opts.videoStatus = {...opts.videoStatus, state: 'offline', ready: false, owned: false}),
+    'video.plan': () => ({width: 1344, height: 768, seconds: 107 / 24, frames: 107, fps: 24, steps: 11}),
+    'video.run': () => ({taskId: 'clip-test', seq: 18, state: 'queued'}),
     'mcp.status': mcpState,
     'mcp.copyConfig': () => ({copied: true}),
     'mcp.rotateToken': () => {
@@ -50,6 +56,7 @@ function installFixture(fx, opts) {
     'settings.setCredential': async n => { fx['settings.get'].credentials.configured[n] = true; return fx['settings.get'].credentials; },
     'settings.removeCredential': async n => { fx['settings.get'].credentials.configured[n] = false; return fx['settings.get'].credentials; },
     'assets.get': id => asset(id),
+    'assets.recent': limit => fx['assets.list'].items.slice(0, limit),
     'assets.thumbnail': id => ({dataUrl: asset(id).fixtureImage}),
     'assets.favorites': ({offset = 0, limit = 100, layout} = {}) => {
       const all = fx['assets.favorites'].items, items = all.slice(offset, offset + limit);

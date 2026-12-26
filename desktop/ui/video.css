@@ -1,0 +1,251 @@
+/* 视频创作。尺寸依据工作区宽度，不依赖左侧栏是否展开。 */
+#page-video { container-type: inline-size; overflow: hidden; }
+#page-video:not([hidden]) { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+#page-video .video-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(296px, 1fr);
+  gap: clamp(14px, 1.6cqw, 24px);
+  align-items: start;
+  overflow: auto;
+  --clip-pad: clamp(18px, 2cqw, 28px);
+  --clip-rail-pad: clamp(16px, 1.7cqw, 24px);
+  --clip-tint: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  --clip-edge: color-mix(in srgb, var(--accent) 54%, var(--line));
+}
+#page-video button, .clip-choice [data-local] { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+#page-video button .ui-icon, .clip-choice .ui-icon { width: 16px; height: 16px; flex-shrink: 0; }
+#page-video .card { min-width: 0; }
+#clip-form { padding: var(--clip-pad); }
+#clip-inputs { border: none; padding: 0; margin: 0; min-width: 0; }
+#clip-inputs :is(input, textarea)::placeholder { color: var(--muted); }
+#clip-inputs :is(input, textarea, select):focus { border-color: var(--clip-edge); }
+#clip-inputs :is(input, textarea, select):focus-visible { outline: 3px solid var(--clip-tint); outline-offset: 0; }
+.clip-modes, .clip-dimensions, #clip-frames, .clip-submit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.clip-modes { gap: 4px; background: var(--mode-track); padding: 4px; border-radius: 11px; margin-bottom: var(--clip-pad); }
+#clip-form .clip-modes button { background: transparent; color: var(--sub); padding-block: 10px; border-color: transparent; font-size: 14px; }
+#clip-form .clip-modes button[aria-pressed="true"] {
+  background: var(--mode-active);
+  border-color: var(--line);
+  color: var(--mode-active-fg);
+  box-shadow: 0 2px 5px #00000012;
+  font-weight: 600;
+}
+#clip-form .clip-modes button:hover:not(:disabled,[aria-pressed="true"]) { color: var(--text); background: var(--hover); }
+.clip-label, .clip-options label, .clip-dimensions label { font-weight: 600; font-size: 13px; color: var(--text); }
+.clip-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.clip-label strong { font-weight: 600; }
+.clip-label span, .clip-recent small, #clip-note, .clip-help, .clip-empty, .clip-choice small { font-size: 12px; color: var(--sub); font-weight: 400; }
+#clip-count, .clip-ratios, .clip-recent, .clip-options, .clip-dimensions { font-variant-numeric: tabular-nums; }
+#clip-prompt {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 100px;
+  height: clamp(154px, 20vh, 220px);
+  line-height: 1.85;
+  font-size: 14px;
+  padding: 14px 16px;
+  margin: 0 0 var(--clip-pad);
+}
+#clip-form:has(#clip-media:not([hidden])) #clip-prompt { height: clamp(100px, 12vh, 164px); }
+.clip-options, .clip-dimensions:not(:has([hidden])) { display: grid; gap: 14px; margin-top: 20px; }
+.clip-options { grid-template-columns: .9fr 1fr 1.2fr; }
+.clip-options label, .clip-dimensions label { min-width: 0; }
+.clip-options :is(input,select), .clip-dimensions input {
+  display: block;
+  margin-top: 9px;
+  width: 100%;
+  min-height: 41px;
+  font-weight: 400;
+}
+.clip-time { position: relative; display: block; }
+.clip-time > span { position: absolute; inset: 50% 12px auto auto; transform: translateY(-50%); color: var(--sub); font-weight: 400; font-size: 12px; }
+#clip-seconds { padding-right: 29px; }
+
+/* 常用比例直接点选，自定义和其他比例仍使用原生下拉框。 */
+.clip-ratios { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 9px; }
+#clip-form .clip-ratios button, .clip-all-ratios {
+  padding: 0;
+  height: 53px;
+  background: var(--input);
+  color: var(--sub);
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+#clip-form .clip-ratios button::before {
+  content: "";
+  width: 19px;
+  height: 12px;
+  border-radius: 2px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+}
+#clip-form .clip-ratios [data-ratio="9:16"]::before { width: 12px; height: 19px; }
+#clip-form .clip-ratios [data-ratio="1:1"]::before { width: 15px; height: 15px; }
+#clip-form .clip-ratios [data-ratio="4:3"]::before { width: 17px; height: 13px; }
+#clip-form .clip-ratios button:hover, .clip-all-ratios:hover { border-color: var(--clip-edge); color: var(--text); }
+#clip-form .clip-ratios [aria-pressed="true"], .clip-all-ratios.selected { color: var(--nasa-accent-text,var(--accent)); background: var(--clip-tint); border-color: var(--clip-edge); font-weight: 600; }
+.clip-all-ratios { position: relative; display: grid; place-items: center; }
+.clip-all-ratios:focus-within { outline: var(--focus); outline-offset: 2px; }
+#clip-aspect { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#clip-aspect-label::after { content: ""; display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-3px) rotate(45deg); margin-left: 10px; }
+.clip-footer { margin-top: var(--clip-pad); border-top: 1px solid var(--line); }
+#clip-note { line-height: 1.6; margin: 16px 0; overflow-wrap: anywhere; }
+#clip-note[data-error="true"] { color: var(--bad); }
+.clip-submit { grid-template-columns: 1fr 1.8fr; }
+#clip-form .clip-submit button { min-height: 45px; font-weight: 600; font-size: 14px; }
+#clip-run .ui-icon { fill: currentColor; }
+
+/* 服务和最近任务 */
+.clip-side { display: grid; gap: 16px; min-width: 0; }
+#page-video .clip-side .card { padding: var(--clip-rail-pad); }
+#page-video .clip-side h3 { margin: 0; font-size: 15px; }
+#clip-service { background: linear-gradient(115deg, var(--clip-tint), transparent 72%), var(--panel); }
+.clip-engine { display: inline-flex; align-items: center; gap: 10px; font-size: 16px; }
+#clip-service .clip-engine .ui-icon { box-sizing: content-box; background: var(--clip-tint); color: var(--accent); padding: 7px; border-radius: 9px; }
+.clip-help { line-height: 1.7; margin: 8px 0 14px; }
+#clip-service .clip-help { margin: 12px 0 16px; }
+.clip-service-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+.clip-service-actions button, .clip-recent button, .clip-choice button { font-size: 12px; }
+#clip-service button { padding: 8px 11px; }
+#clip-service button .ui-icon, .clip-recent button .ui-icon { height: 14px; width: 14px; }
+#page-video .clip-recent h3 { padding-bottom: 14px; }
+#page-video .clip-recent h3 button { padding: 4px 6px; margin-block: -4px; border-color: transparent; color: var(--sub); gap: 4px; }
+#page-video .clip-recent h3 button:hover { color: var(--text); }
+#page-video button.clip-cover {
+  padding: 0;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+  background: var(--deep);
+  position: relative;
+  overflow: hidden;
+  border: 0;
+  border-radius: 9px;
+  margin-bottom: 4px;
+}
+.clip-cover video { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: contain; }
+#page-video .clip-cover .ui-icon { position: relative; width: 36px; height: 36px; padding: 9px; border-radius: 50%; background: #0009; color: white; fill: currentColor; }
+#page-video .clip-cover:hover .ui-icon { background: var(--accent-fill); color: var(--ink); }
+.clip-cover span { position: absolute; left: 8px; bottom: 8px; font-size: 11px; line-height: 19px; padding: 0 6px; background: #000a; color: white; border-radius: 5px; }
+.clip-empty { text-align: center; border-top: 1px solid var(--line); padding: 28px 6px; line-height: 1.8; }
+.clip-empty svg { margin: 0 auto 14px; display: block; color: var(--sub); }
+.clip-empty strong { display: block; font-size: 14px; color: var(--text); font-weight: 500; margin-bottom: 3px; }
+.clip-item {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.clip-item:last-child { padding-bottom: 0; }
+.clip-item small { display: block; overflow-wrap: anywhere; line-height: 1.6; }
+.clip-item strong { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+.clip-item strong::before { content: ""; height: 6px; width: 6px; border-radius: 50%; background: var(--muted); margin-right: 2px; }
+.clip-item strong span { color: var(--sub); font-size: 12px; font-weight: 400; }
+.clip-item[data-task-state="succeeded"] strong::before { background: var(--accent); }
+.clip-item[data-task-state="running"] strong::before { background: var(--accent); box-shadow: 0 0 0 3px var(--clip-tint); }
+.clip-item[data-task-state="failed"] strong::before { background: var(--bad); }
+.clip-item[data-task-state="running"] small { color: var(--nasa-accent-text,var(--accent)); }
+.clip-item progress { grid-column: 1 / -1; width: 100%; height: 4px; display: block; appearance: none; }
+.clip-item progress::-webkit-progress-bar { background: var(--line); border-radius: 4px; overflow: hidden; }
+.clip-item progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }
+#page-video .clip-item button { padding: 6px 9px; font-size: 12px; }
+.clip-item .err { grid-column: 1 / -1; color: var(--bad); }
+
+/* 首尾帧和辅助参考 */
+#clip-media { margin-bottom: 16px; }
+#clip-media .clip-label { align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 6px 10px; }
+#clip-frames { position: relative; }
+#clip-form [data-swap-frames] {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--panel2);
+  color: var(--sub);
+}
+#clip-form [data-swap-frames]:disabled { opacity: 1; color: var(--muted); }
+#clip-form [data-swap-frames]:enabled:hover { border-color: var(--clip-edge); color: var(--accent); }
+.clip-slot { position: relative; min-width: 0; }
+#clip-form .clip-add {
+  width: 100%; height: clamp(92px, 13vh, 168px);
+  flex-direction: column; align-items: center; justify-content: center;
+  color: var(--sub); font-size: 12px;
+  background: var(--input); border: 1px dashed var(--empty-line); overflow: hidden; position: relative;
+}
+#clip-form .clip-add .ui-icon { height: 22px; width: 22px; }
+#clip-form .clip-add:hover { border-color: var(--clip-edge); background: var(--clip-tint); color: var(--text); }
+.clip-slot img, .clip-choice img { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; }
+#clip-form .clip-slot :is(.clip-chip, .clip-remove) { position: absolute; z-index: 1; padding: 2px 7px; border-radius: 5px; color: white; background: #0a0b10c9; font-size: 12px; }
+.clip-slot .clip-chip { left: 6px; bottom: 6px; }
+#clip-form .clip-slot .clip-remove { right: 6px; top: 6px; border: 0; font-size: 15px; }
+#clip-form .clip-slot .clip-remove:hover { background: #0a0b10; }
+#clip-refs:not(:empty) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+#clip-form #clip-refs .clip-add { width: 88px; height: 68px; }
+#clip-form [data-pick-clip="refs"] { font-size: 12px; font-weight: 400; margin-left: auto; border: 0; padding: 4px 9px; background: var(--panel2); }
+#clip-form [data-pick-clip="refs"]:hover { color: var(--accent); }
+#clip-form [data-pick-clip="refs"] span { color: var(--sub); font-variant-numeric: tabular-nums; }
+.clip-choice { min-width: 0; width: min(520px, 72vw); }
+.clip-choice .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.clip-choice input { width: 100%; }
+.clip-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; padding: 12px 2px; }
+.clip-grid button { min-width: 0; overflow: hidden; padding: 4px; }
+.clip-grid span { position: relative; display: block; height: 80px; background: var(--deep); border-radius: 6px; overflow: hidden; }
+.clip-grid small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 5px; }
+.clip-grid p { grid-column: 1/-1; }
+.setting [data-key="freevideo.autoStart"] { justify-self: start; accent-color: var(--accent); }
+@container (min-width: 751px) {
+  #page-video .video-layout { grid-template-rows: minmax(0, 1fr); padding-bottom: 20px; }
+  #clip-form { max-height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+  #clip-inputs { min-height: 0; overflow: auto; margin: -5px -12px -5px -5px; padding: 5px 12px 5px 5px; scroll-padding: 10px; }
+  .clip-side { max-height: 100%; overflow: auto; }
+}
+@container (max-width: 930px) {
+  #page-video .video-layout { --clip-pad: 17px; --clip-rail-pad: 15px; grid-template-columns: minmax(0, 1.65fr) minmax(278px, 1fr); }
+  .clip-ratios { gap: 6px; }
+  #clip-form .clip-ratios button { gap: 4px; }
+  #clip-service button { padding: 7px 9px; }
+  .clip-item small { font-size: 11px; }
+}
+@container (max-width: 750px) {
+  #page-video .video-layout { grid-template-columns: minmax(0, 1fr); }
+  .clip-side { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); align-items: start; }
+}
+@container (max-width: 530px) {
+  #clip-form .clip-ratios button { flex-direction: column; }
+  #clip-aspect-label::after { display: none; }
+  .clip-ratios { grid-template-columns: repeat(4, 1fr) 1.2fr; }
+  .clip-options { grid-template-columns: repeat(auto-fit,minmax(min(100%,110px),1fr)); }
+}
+@media (max-width: 780px) { .clip-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-height: 920px) {
+  #page-video .video-layout { --clip-pad: 16px; padding-block: 14px 20px; }
+  #clip-prompt { height: 110px; min-height: 82px; }
+  #clip-form:has(#clip-media:not([hidden])) #clip-prompt { height: 82px; }
+  #clip-form .clip-modes button { padding-block: 7px; }
+  #clip-form .clip-ratios button, .clip-all-ratios { height: 40px; }
+  #clip-form .clip-submit button { min-height: 39px; }
+  .clip-label { margin-bottom: 7px; }
+  .clip-options, .clip-dimensions:not(:has([hidden])) { margin-top: 14px; }
+  #clip-media { margin-bottom: 12px; }
+  #clip-note { margin: 8px 0; }
+  .clip-options :is(input,select), .clip-dimensions input { margin-top: 6px; min-height: 36px; padding-block: 6px; }
+  #clip-form .clip-add { height: 84px; }
+}
+@media (max-height: 730px) {
+  #page-video .video-layout { --clip-pad: 13px; padding-block: 12px; }
+  #clip-form .clip-modes button { padding-block: 5px; }
+  #clip-form .clip-add { height: 66px; }
+  #clip-media { margin-bottom: 10px; }
+  .clip-label { margin-bottom: 6px; }
+  #clip-prompt { padding: 9px 12px; font-size: 13px; }
+  #clip-form:has(#clip-media:not([hidden])) #clip-prompt { height: 72px; min-height: 72px; }
+  .clip-options, .clip-dimensions:not(:has([hidden])) { margin-top: 12px; }
+  #clip-form .clip-footer { margin-top: 7px; }
+  #clip-form .clip-modes { margin-bottom: 9px; }
+}

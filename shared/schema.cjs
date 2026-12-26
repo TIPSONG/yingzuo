@@ -53,7 +53,7 @@ const ISO = t.string({min: 10, max: 40, pattern: /^\d{4}-\d{2}-\d{2}T/});
 const HASH = t.string({min: 64, max: 64, pattern: /^[0-9a-f]{64}$/});
 const TASK_STATES = ['draft', 'queued', 'preparing', 'submitting', 'submitted', 'running', 'succeeded', 'failed', 'cancelled', 'paused', 'reconciling', 'unknown'];
 const TERMINAL_STATES = ['succeeded', 'failed', 'cancelled'];
-const TASK_KINDS = ['generate', 'enhance', 'enhance-only'];
+const TASK_KINDS = ['generate', 'enhance', 'enhance-only', 'freevideo'];
 // 允许的转移。unknown 只能由用户明确处理（核对/取消/手动重试为新任务）。
 const TASK_TRANSITIONS = {
   draft: ['queued', 'cancelled'],
@@ -100,7 +100,7 @@ const schemas = {
 };
 
 /* ---------- IPC 信封（第 5.2 节） ---------- */
-const API_GROUPS = ['services', 'workspace', 'tasks', 'assets', 'templates', 'resources', 'downloads', 'maintenance', 'settings', 'trash', 'mcp'];
+const API_GROUPS = ['services', 'workspace', 'tasks', 'assets', 'templates', 'resources', 'downloads', 'maintenance', 'settings', 'trash', 'mcp', 'video'];
 const METHOD = t.string({min: 3, max: 80, pattern: /^[a-z]+\.[a-zA-Z]+$/});
 const commandSchema = t.object({requestId: ID, method: METHOD, args: t.array(t.any(), {max: 8}), expectedRevision: t.int({min: 0, optional: true})});
 function validateCommand(message) {

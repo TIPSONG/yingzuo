@@ -8,30 +8,41 @@ const {parseQueue, parseHistoryEntry, nodeErrorList} = require('../adapters/comf
 const {planBatch} = require('../../shared/batch-plan.cjs');
 const {TERMINAL_STATES} = require('../../shared/schema.cjs');
 const ACTIVE = ['preparing', 'submitting', 'submitted', 'running', 'reconciling'];
+const SOCKET_EVENTS = new Set(['execution_start', 'progress', 'executing', 'execution_cached']);
+const isVideoId = id => typeof id === 'string' && id.length <= 120 && /^freevideo:[A-Za-z0-9_-]+$/.test(id);
+function assertSnapshot(kind, snapshot) {
+  if (kind === 'freevideo') {
+    if (!snapshot?.freevideo) throw new AppError(CODES.INVALID_ARGUMENT, '缺少 FreeVideo 工作流快照。');
+  } else if (!snapshot?.apiPrompt || typeof snapshot.apiPrompt !== 'object' || !Object.keys(snapshot.apiPrompt).length) {
+    throw new AppError(CODES.INVALID_ARGUMENT, '空图不能运行：没有可提交的节点。');
+  }
+}
 
 class QueueService {
   /**
    * @param o.tasks TaskRepository  o.client() → ComfyHttpClient  o.gpuLock Mutex  o.events EventBus
    *   o.prepare(task, snapshot, client, token) → 返回实际提交的 API prompt（上传参考图等）
+   *   o.freevideo 可选的独立视频后端，与普通工作流共用同一条队列和 GPU 锁
    *   o.onTerminal(task) 终态回调（作品关联）
    */
-  constructor({tasks, client, gpuLock, events, logger, clientId, prepare = async (_t, s) => s.apiPrompt, onTerminal = () => {}, pollMs = 1500, externalWaitMs = 3000, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => Date.now()}) {
-    Object.assign(this, {tasks, client, gpuLock, events, logger, clientId, prepare, onTerminal, pollMs, externalWaitMs, sleep, now});
+  constructor({tasks, client, freevideo = null, gpuLock, events, logger, clientId, prepare = async (_t, s) => s.apiPrompt, onTerminal = () => {}, pollMs = 1500, externalWaitMs = 3000, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => Date.now()}) {
+    Object.assign(this, {tasks, client, freevideo, gpuLock, events, logger, clientId, prepare, onTerminal, pollMs, externalWaitMs, sleep, now});
     this.paused = false; this.running = null; this.tokens = new Map(); this.external = new Map(); this.pumping = false; this.stopped = false; this.idleWaiters = []; this.leases = new Map(); this.leaseSeq = 0; this.ready = Promise.resolve(); this.followers = new Map(); this.starting = 0;
     this.terminalNotified = new Set();
     this.waiting = null;
   }
   /* ---------- 入队 ---------- */
   enqueue({kind = 'generate', workflowId, snapshot, inputRevision, groupId = null}) {
-    if (!snapshot?.apiPrompt || typeof snapshot.apiPrompt !== 'object' || !Object.keys(snapshot.apiPrompt).length) throw new AppError(CODES.INVALID_ARGUMENT, '空图不能运行：没有可提交的节点。');
+    assertSnapshot(kind, snapshot);
     const task = this.tasks.create({kind, workflowId, snapshot, inputRevision, clientId: this.clientId, groupId});
     this.kick();
     return task;
   }
   /** R19：整组在同一数据库事务中登记；任一项失败整组不登记。 */
   enqueueGroup(specs) {
-    for (const sp of specs) if (!sp.snapshot?.apiPrompt || !Object.keys(sp.snapshot.apiPrompt).length) throw new AppError(CODES.INVALID_ARGUMENT, '空图不能运行：没有可提交的节点。');
-    const created = this.tasks.db.transaction(() => specs.map(({kind = 'generate', workflowId, snapshot, inputRevision, groupId = null}) => this.tasks.create({kind, workflowId, snapshot, inputRevision, clientId: this.clientId, groupId})));
+    for (const sp of specs) assertSnapshot(sp.kind, sp.snapshot);
+    const created = this.tasks.createGroup(specs.map(({kind, workflowId, snapshot, inputRevision, groupId}) =>
+      ({kind, workflowId, snapshot, inputRevision, clientId: this.clientId, groupId})));
     this.kick();
     return created;
   }
@@ -59,12 +70,8 @@ class QueueService {
   releasePauses(reason) { for (const [id, r] of [...this.leases]) if (r === reason) this.leases.delete(id); this.events?.emit('queue.state', null, this.state()); this.kick(); }
   pause() { this.paused = true; this.events?.emit('queue.state', null, this.state()); }
   resume() {
+    this.tasks.setPendingPaused(false, '继续');
     this.paused = false;
-    for (;;) {
-      const page = this.tasks.list({states: ['paused'], limit: 1000});
-      if (!page.length) break;
-      for (const t of page.reverse()) this.tasks.transition(t.id, 'queued', {reason: '继续'});
-    }
     this.events?.emit('queue.state', null, this.state()); this.kick();
   }
   state() { return {paused: this.paused, holds: [...this.leases.values()], runningTaskId: this.running, external: [...this.external.values()], waiting: this.waiting}; }
@@ -75,7 +82,11 @@ class QueueService {
     this.events?.emit('queue.state', null, {...this.state(), ...(error && {error})});
   }
   /** S01：提交屏障——任何 await 之后都要重检；被阻止时任务保持 queued。 */
-  blocked(taskId) { return this.paused || this.leases.size > 0 || this.stopped || (taskId != null && this.tasks.get(taskId)?.state !== 'queued'); }
+  blocked(taskId) {
+    // 预检或等 GPU 时，用户可能刚为状态未知的旧任务启动了核对与跟踪。
+    return this.paused || this.leases.size > 0 || this.stopped || this.followers.size > 0 ||
+      (taskId != null && this.tasks.get(taskId)?.state !== 'queued');
+  }
   settleIdle() { if (!this.activeTasks().length && !this.starting) { const w = this.idleWaiters.splice(0); w.forEach(r => r()); } }
   kick() { if (!this.pumping && !this.stopped) this.pump().catch(e => this.logger?.error('queue pump failed', {error: e.message})); }
   stop() { this.stopped = true; }
@@ -89,15 +100,53 @@ class QueueService {
         if (!this.running && this.activeTasks().length) { await this.resumeActive(); continue; }
         const next = this.tasks.nextQueued();
         if (!next) break;
+        const video = next.kind === 'freevideo';
         let client;
-        try { client = this.client(); } catch (e) { this.logger?.warn('queue: no client', {error: e.message}); break; }
+        try { client = this.client(); }
+        catch (e) {
+          if (!video) { this.logger?.warn('queue: no client', {error: e.message}); break; }
+        }
         // S01：从查询后端队列起即计入 in-flight，waitForIdle 不会在此期间返回
         this.starting++;
         let held = true; const drop = () => { if (held) { held = false; this.starting--; } };
         try {
-          let q;
-          try { q = parseQueue(await client.queue()); }
-          catch (e) { this.setWaiting('service', e.message); await this.sleep(this.externalWaitMs); continue; }
+          // 未确认的任务可能仍在占用显卡。仅在出现过视频失联时才让图像任务检查另一端。
+          if (video || (this.freevideo && this.tasks.hasUnknownBackend(true))) {
+            let busy;
+            try {
+              if (!this.freevideo) throw new AppError(CODES.SERVICE_UNAVAILABLE, 'FreeVideo 未启用。');
+              busy = await this.freevideo.busy(video ? next : null);
+            } catch (e) {
+              if (this.blocked(next.id)) continue;
+              if (!video) {
+                this.setWaiting('video-unknown');
+                await this.sleep(this.externalWaitMs);
+                continue;
+              }
+              // 新视频尚未提交，可以明确失败。
+              this.tasks.transition(next.id, 'preparing', {reason: '检查 FreeVideo 服务'});
+              this.notifyTerminal(this.tasks.transition(next.id, 'failed', {reason: 'FreeVideo 不可用', patch: {error: {message: e.message, code: e.code ?? null}}}));
+              continue;
+            }
+            if (this.blocked(next.id)) continue;
+            if (busy) {
+              this.external.clear();
+              this.setWaiting('external');
+              await this.sleep(this.externalWaitMs);
+              continue;
+            }
+          }
+          // 图像服务在线时尊重它的外部队列，离线时独立视频后端仍可运行。
+          let q = {running: [], pending: []};
+          if (!client && this.tasks.hasUnknownBackend(false)) {
+            this.setWaiting('service'); await this.sleep(this.externalWaitMs); continue;
+          }
+          try { if (client) q = parseQueue(await client.queue()); }
+          catch (e) {
+            if (!video || this.tasks.hasUnknownBackend(false)) {
+              this.setWaiting('service', e.message); await this.sleep(this.externalWaitMs); continue;
+            }
+          }
           if (this.blocked(next.id)) continue; // 等待期间取得了暂停租约 / 任务被取消
           this.external.clear();
           const jobs = [...q.running, ...q.pending];
@@ -131,7 +180,12 @@ class QueueService {
       task = this.tasks.transition(task.id, 'preparing', {reason: '开始准备'});
       admitted();
       let prompt;
-      try { prompt = await this.prepare(task, this.tasks.snapshotOf(task), client, token); }
+      try {
+        const snapshot = this.tasks.snapshotOf(task);
+        prompt = task.kind === 'freevideo'
+          ? await this.freevideo.prepare(task, snapshot, token)
+          : await this.prepare(task, snapshot, client, token);
+      }
       catch (e) {
         if (token.cancelled) { this.tasks.transition(task.id, 'cancelled', {reason: '准备阶段取消'}); return; }
         this.tasks.transition(task.id, 'failed', {reason: '准备失败', patch: {error: {message: e.message, code: e.code ?? null}}}); return;
@@ -139,6 +193,10 @@ class QueueService {
       if (token.cancelled) { this.tasks.transition(task.id, 'cancelled', {reason: '提交前取消'}); return; }
       // 先持久化 submitting，再发请求。
       task = this.tasks.transition(task.id, 'submitting', {reason: '提交'});
+      if (task.kind === 'freevideo') {
+        await this.submitFreeVideo(task, prompt, token);
+        return;
+      }
       let response;
       try { response = await client.submit({prompt, clientId: task.clientId, requestId: task.requestId, promptId: task.requestId}); }
       catch (e) {
@@ -158,12 +216,68 @@ class QueueService {
       release(); this.tokens.delete(task.id); this.running = null;
     }
   }
+  /** FreeVideo 不支持按客户端 requestId 查找，缺少服务端编号时不得猜测或重发。 */
+  unknownVideo(task, error) {
+    const message = (error?.message || (typeof error === 'string' && error) || '无法确认 FreeVideo 任务状态') + '，未自动重发。';
+    return this.tasks.transition(task.id, 'unknown', {reason: message, patch: {error: {message, code: error?.code ?? null}}});
+  }
+  async submitFreeVideo(task, spec, token) {
+    let response;
+    try { response = await this.freevideo.submit(task, spec); }
+    catch (e) {
+      if ([CODES.INVALID_ARGUMENT, CODES.FORBIDDEN, CODES.UNSUPPORTED].includes(e.code)) {
+        this.notifyTerminal(this.tasks.transition(task.id, 'failed', {reason: 'FreeVideo 拒绝提交', patch: {error: {message: e.message, code: e.code}}}));
+      } else this.unknownVideo(task, e);
+      return;
+    }
+    if (!isVideoId(response?.prompt_id)) return this.unknownVideo(task, 'FreeVideo 未返回有效的任务编号');
+    this.tasks.transition(task.id, 'submitted', {reason: 'FreeVideo 已接收', patch: {comfyPromptId: response.prompt_id}});
+    // 用户在 POST 期间取消：先保存真实编号，再定向取消。取消请求失败仍须跟踪后端。
+    if (token.cancelled) {
+      try { await this.cancel(task.id); }
+      catch (e) {
+        this.logger?.warn('FreeVideo 取消请求失败', {id: task.id, error: e.message});
+        this.events?.emit('tasks.progress', task.id, {progress: {cancelRequested: false, error: e.message}});
+      }
+    }
+    await this.follow(task.id, token);
+  }
+  async checkFreeVideo(task) {
+    if (!isVideoId(task.comfyPromptId)) return this.unknownVideo(task, '缺少 FreeVideo 任务编号，无法核对');
+    if (!this.freevideo) return this.unknownVideo(task, 'FreeVideo 未启用，无法核对');
+    let result;
+    try { result = await this.freevideo.check(task); }
+    catch (error) { result = {state: 'unknown', error}; }
+    const current = this.tasks.get(task.id);
+    if (current.state !== task.state || current.comfyPromptId !== task.comfyPromptId) return current;
+    const {state, progress, outputs, error} = result ?? {};
+    if (TERMINAL_STATES.includes(state)) {
+      const finished = this.tasks.transition(task.id, state, {reason: 'FreeVideo 确认终态', patch: {
+        outputs: outputs ?? [], progress: progress ?? current.progress, error: typeof error === 'string' ? {message: error} : error ?? null,
+      }});
+      this.notifyTerminal(finished);
+      this.settleIdle();
+      return finished;
+    }
+    if (state !== 'submitted' && state !== 'running') return this.unknownVideo(current, error);
+    // 已运行任务不因较旧的响应退回 submitted。
+    if (current.state === 'reconciling' || (current.state === 'submitted' && state === 'running')) {
+      return this.tasks.transition(task.id, state, {reason: 'FreeVideo 确认任务状态', patch: {error: null, progress: progress ?? current.progress}});
+    }
+    if (progress && JSON.stringify(progress) !== JSON.stringify(current.progress)) return this.tasks.setProgress(task.id, progress);
+    return current;
+  }
   /** 跟踪直到终态：WS 事件加速，history 为准；轮询兜底。 */
   async follow(taskId, token) {
     for (;;) {
       let task = this.tasks.get(taskId);
       if (['succeeded', 'failed', 'cancelled', 'unknown'].includes(task.state)) { this.notifyTerminal(task); return task; }
       if (task.state === 'reconciling') { await this.reconcile(taskId); continue; }
+      if (task.kind === 'freevideo') {
+        const current = await this.checkFreeVideo(task);
+        if (current.state === 'running' || current.state === 'submitted') await this.sleep(this.pollMs);
+        continue;
+      }
       let client; try { client = this.client(); } catch { await this.sleep(this.pollMs); continue; }
       try {
         const h = await client.history(task.comfyPromptId);
@@ -219,6 +333,7 @@ class QueueService {
   async reconcile(taskId) {
     let task = this.tasks.get(taskId);
     if (task.state !== 'reconciling') task = this.tasks.transition(taskId, 'reconciling', {reason: '核对后端状态'});
+    if (task.kind === 'freevideo') return this.checkFreeVideo(task);
     let match, reason = '队列与历史都没有该请求；无法证明是否已执行，未自动重发';
     try { match = await this.findBackendTask(task); }
     catch (e) { reason = `核对失败：${e.message}`; }
@@ -258,12 +373,10 @@ class QueueService {
   /** 启动恢复（Q10）：未提交 → paused；提交中/已提交 → 核对。 */
   /** R12/D08：返回的 Promise 即 ready；恢复期间 pump 等待。存量后端任务独立跟踪到终态，不依赖新任务或“继续”。 */
   recoverOnStartup() {
+    if (this.tasks.db?.readonly) { this.paused = true; return this.ready; }
     // 同步阶段：只暂停此刻已存在的未提交任务（恢复期间新建的任务保持排队，等 ready 后提交）
-    for (;;) {
-      const before = this.tasks.list({states: ['queued', 'preparing'], limit: 1000});
-      if (!before.length) break;
-      for (const t of before) this.tasks.transition(t.id, 'paused', {reason: '应用重启：未提交任务暂停，等待继续'});
-    }
+    try { this.tasks.setPendingPaused(true, '应用重启：未提交任务暂停，等待继续'); }
+    catch (error) { this.paused = true; throw error; }
     const stale = this.tasks.list({states: ['submitting', 'submitted', 'running', 'reconciling'], limit: 100});
     if (this.tasks.list({states: ['paused'], limit: 1}).length) this.paused = true;
     this.ready = (async () => {
@@ -299,6 +412,17 @@ class QueueService {
     if (['draft', 'queued', 'paused'].includes(task.state)) return this.tasks.transition(taskId, 'cancelled', {reason: '未提交前取消'});
     if (task.state === 'preparing') { this.tokens.get(taskId)?.cancel('用户取消'); return this.tasks.get(taskId); }
     if (task.state === 'unknown') return this.tasks.transition(taskId, 'cancelled', {reason: '用户确认放弃状态未知的任务（未向后端发送取消）'});
+    if (task.kind === 'freevideo') {
+      if (task.state === 'submitting' && this.tokens.has(taskId)) {
+        this.tokens.get(taskId).cancel('提交期间取消');
+        return task;
+      }
+      if (!isVideoId(task.comfyPromptId) || !this.freevideo) throw new AppError(CODES.INVALID_STATE, 'FreeVideo 不可用或缺少任务编号，无法定向取消。');
+      await this.freevideo.cancel(task);
+      const current = this.tasks.get(taskId);
+      if (ACTIVE.includes(current.state)) this.events?.emit('tasks.progress', taskId, {progress: {cancelRequested: true, mode: 'freevideo'}});
+      return current;
+    }
     if (!task.comfyPromptId) throw new AppError(CODES.INVALID_STATE, '任务正在提交，尚无后端编号；请等待核对完成后再取消。');
     const client = this.client();
     const targeted = await client.cancelJob?.(task.comfyPromptId);
@@ -350,13 +474,22 @@ class QueueService {
   /* ---------- WebSocket 事件（Q05） ---------- */
   handleSocketEvent(message) {
     const d = message?.data ?? {}, pid = d.prompt_id;
-    if (!pid) return;
+    if (!pid || !SOCKET_EVENTS.has(message.type)) return;
     const task = this.tasks.byPromptId(pid);
+    if (task?.kind === 'freevideo') return; // 默认图像后端的 WS 不能改变独立视频任务。
     if (!task) { if (['execution_start', 'executing'].includes(message.type)) this.events?.emit('queue.external', pid, {type: message.type}); return; }
+    // history 可能先于最后一条 WS 消息到达。迟到的进度不能覆盖终态或干扰失联核对。
+    if (task.state !== 'submitted' && task.state !== 'running') return;
     if (message.type === 'execution_start' && task.state === 'submitted') this.tasks.transition(task.id, 'running', {reason: 'WebSocket: execution_start'});
-    else if (message.type === 'progress') this.tasks.setProgress(task.id, {node: d.node ?? null, value: d.value, max: d.max});
-    else if (message.type === 'executing' && d.node) this.tasks.setProgress(task.id, {node: d.node, value: null, max: null});
     else if (message.type === 'execution_cached') this.events?.emit('tasks.progress', task.id, {progress: {cachedNodes: d.nodes ?? []}});
+    else if (message.type === 'progress' || (message.type === 'executing' && d.node)) {
+      const progress = message.type === 'progress'
+        ? {node: d.node ?? null, value: d.value, max: d.max}
+        : {node: d.node, value: null, max: null};
+      const last = task.progress;
+      if (last && last.node === progress.node && last.value === progress.value && last.max === progress.max) return;
+      this.tasks.setProgress(task.id, progress);
+    }
     // 成功/错误/中断事件只作为“去查 history”的提示；终态由 follow() 依据 history 写入。
   }
 }

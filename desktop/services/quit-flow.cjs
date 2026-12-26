@@ -30,7 +30,7 @@ async function prepareQuit({hooks, showMessageBox, cancelTimeoutMs = 15000, star
       } catch (error) {
         if (error?.code !== 'TIMEOUT') throw error;
         const left = hooks.activeTasks().length;
-        const next = await showMessageBox({type: 'warning', title: '任务尚未结束', message: left ? `仍有 ${left} 个任务未确认结束。` : '仍有任务处于启动或后端核对中，尚未确认结束。', detail: '仍然退出只会关闭映作，绘图和 LM Studio 服务保持运行；任务不会被标记为完成或已取消，下次启动会核对真实状态。环境维护尚未结束时仍不能退出。', buttons: ['继续等待', '仍然退出', '返回'], defaultId: 0, cancelId: 2});
+        const next = await showMessageBox({type: 'warning', title: '任务尚未结束', message: left ? `仍有 ${left} 个任务未确认结束。` : '仍有任务处于启动或后端核对中，尚未确认结束。', detail: '仍然退出只会关闭映作，绘图、视频和 LM Studio 服务保持运行。任务不会被标记为完成或已取消，下次启动会核对真实状态。环境维护尚未结束时仍不能退出。', buttons: ['继续等待', '仍然退出', '返回'], defaultId: 0, cancelId: 2});
         if (next.response === 1) return result('quit', true);
         if (next.response === 2) return result('return');
       }

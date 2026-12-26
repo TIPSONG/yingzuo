@@ -147,14 +147,15 @@
     if (listeners.size === 1) pollTimer = setTimeout(pollEvents);
     return () => { listeners.delete(listener); if (!listeners.size) clearTimeout(pollTimer); };
   }}};
-  for (const group of ['services', 'mcp', 'settings', 'tasks', 'templates', 'assets', 'resources', 'downloads', 'maintenance', 'trash']) {
+  for (const group of ['services', 'video', 'mcp', 'settings', 'tasks', 'templates', 'assets', 'resources', 'downloads', 'maintenance', 'trash']) {
     grouped[group] = new Proxy(Object.create(null), {get: (_, name) => (...args) => business(group + '.' + name, args)});
   }
   grouped.supports = async method => (await capabilities).api?.includes(method) === true;
   window.yingzuo = Object.freeze(grouped);
 
   document.title = '映作 · 浏览器验收';
-  q('.titlebar-sub').textContent = '浏览器验收 · 独立工作区';
+  q('.titlebar-sub').textContent = '浏览器验收';
+  q('.studio-brand').title = '浏览器验收 · 独立工作区';
   // 浏览器只开放已登记的验收动作；所有限制也由服务端校验。
   const controls = {
     'tasks.run': '#run-task', 'tasks.runBatch': '#run-batch', 'tasks.enhance': '#run-enhance',

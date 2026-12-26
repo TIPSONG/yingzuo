@@ -8,14 +8,64 @@
   <title>映作</title>
   <link rel="stylesheet" href="workbench.css">
   <link rel="stylesheet" href="ui/shell.css">
+  <link rel="stylesheet" href="ui/studio.css">
+  <link rel="stylesheet" href="ui/editor.css">
+  <link rel="stylesheet" href="ui/library.css">
+  <link rel="stylesheet" href="ui/video.css">
 </head>
 <body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true" width="0" height="0">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><path d="M3 4h6v5H3zM15 15h6v5h-6zM9 6.5h5a3 3 0 0 1 0 6h-4a2.5 2.5 0 0 0 0 5h5"/></symbol>
+    <symbol id="i-workflow" viewBox="0 0 24 24"><path d="M3 4h6v6H3zM15 14h6v6h-6zM6 10v4a3 3 0 0 0 3 3h6M12 7h5v4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 16l5-5 4 4 3-3 6 6M16.5 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><path d="M5 5h10q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V7q0-2 2-2Zm12 5 5-3v10l-5-3"/></symbol>
+    <symbol id="i-templates" viewBox="0 0 24 24"><path d="M3 4h7v9H3zM14 4h7v5h-7zM3 17h7v3H3zM14 13h7v7h-7z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3q-8 9 0 18 8-9 0-18Z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h8M3 5.9h1M3 12h1M3 18h1"/></symbol>
+    <symbol id="i-services" viewBox="0 0 24 24"><path d="M3 12h4l3-9 4 18 3-9h4"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.5 5.2 10 2h4l.5 3.2 2 .9 3-1.1 2 3.5-2.4 2v3l2.4 2-2 3.5-3-1.1-2 .9L14 22h-4l-.5-3.2-2-.9-3 1.1-2-3.5 2.4-2v-3l-2.4-2 2-3.5 3 1.1zM15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0Z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.1 6.6 7.1 1-5.1 5 1.2 7.1-6.3-3.4-6.3 3.4 1.2-7.1-5.1-5 7.1-1z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8.2 8.2 0 1 0-.9 6M20 4v6h-6"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M4 15v4q0 1 1 1h14q1 0 1-1v-4M12 15V3m-5 5 5-5 5 5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M4 15v4q0 1 1 1h14q1 0 1-1v-4M12 3v12m-5-5 5 5 5-5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 4a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-form" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 9h8m-8 5h4"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h5m5 0h8M3 17h9m5 0h4M13 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 3h13l4 4v13H3V4zM8 3v6h8V3M8 20v-6h8v6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 15 12-12 5 5L9 20l-6 1 1-6ZM14 5l5 5"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8Zm9-2v6m-3-3h6m-2 12v4m-2-2h4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm4 0v16"/></symbol>
+    <symbol id="i-drive" viewBox="0 0 24 24"><path d="M6 4h12l3 10v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5L6 4Zm-3 10h18M7 17h1"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></symbol>
+    <symbol id="i-hide" viewBox="0 0 24 24"><path d="M3 3l18 18M3 9l-1 3q5 9 13 7M8 5q8-3 14 7l-3 4M10 10a3 3 0 0 0 4 4"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M7 5a9 9 0 1 0 10 0"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM12 17v4m-4 0h8"/></symbol>
+  </svg>
   <header id="titlebar" class="titlebar" aria-label="窗口标题栏">
     <div class="titlebar-main">
       <div class="titlebar-drag">
-        <img class="titlebar-mark" src="../assets/mark.svg" alt="">
-        <span class="titlebar-title">映作</span>
-        <span class="titlebar-sub">LOCAL IMAGE STUDIO</span>
+        <div class="studio-brand"><img class="titlebar-mark" src="../assets/mark.svg" alt=""><span class="titlebar-title">映作</span><span class="titlebar-sub">YINGZUO</span></div>
+        <button type="button" class="rail-toggle" id="rail-toggle" aria-controls="studio-nav" aria-expanded="true" title="折叠侧栏" aria-label="折叠侧栏"><svg class="ui-icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
+        <button id="studio-search" type="button" aria-label="搜索页面、工作流和模板" aria-haspopup="dialog" aria-keyshortcuts="Control+k">
+          <svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg><span>搜索页面、工作流和模板</span><kbd>Ctrl K</kbd>
+        </button>
       </div>
       <div class="titlebar-stripe" aria-hidden="true"></div>
     </div>
@@ -26,117 +76,350 @@
     </div>
   </header>
   <div class="app-shell">
-  <aside>
-    <div class="brand"><img src="../assets/mark.svg" alt=""><span>映作<small>LOCAL IMAGE STUDIO</small></span></div>
+  <aside id="studio-nav" aria-label="映作导航">
     <nav id="nav" aria-label="主导航">
-      <button data-page="home" class="nav active">首页</button>
-      <button data-page="create" class="nav" id="editor-home">创作工作区</button>
-      <button data-page="templates" class="nav">模板库</button>
-      <button data-page="online" class="nav">在线资源</button>
-      <button data-page="assets" class="nav">作品与收藏</button>
-      <button data-page="resources" class="nav">资源与维护</button>
-      <button data-page="queue" class="nav">任务队列 <span id="queue-badge" class="count" hidden></span></button>
-      <button data-page="services" class="nav">服务与日志</button>
-      <button data-page="settings" class="nav">设置</button>
+      <div class="nav-label">创作</div>
+      <button data-page="home" class="nav active" title="工作台"><svg class="ui-icon" aria-hidden="true"><use href="#i-home"/></svg><span>工作台</span></button>
+      <button data-page="create" class="nav" id="editor-home" title="图像创作"><svg class="ui-icon" aria-hidden="true"><use href="#i-graph"/></svg><span>图像创作</span></button>
+      <button data-page="video" class="nav" title="视频创作"><svg class="ui-icon" aria-hidden="true"><use href="#i-video"/></svg><span>视频创作</span></button>
+      <button data-page="templates" class="nav" title="模板库"><svg class="ui-icon" aria-hidden="true"><use href="#i-templates"/></svg><span>模板库</span></button>
+      <button data-page="assets" class="nav" title="作品与收藏"><svg class="ui-icon" aria-hidden="true"><use href="#i-image"/></svg><span>作品与收藏</span></button>
+      <div class="nav-label">管理</div>
+      <button data-page="queue" class="nav" title="任务队列"><svg class="ui-icon" aria-hidden="true"><use href="#i-queue"/></svg><span>任务队列</span><span id="queue-badge" class="count" hidden></span></button>
+      <button data-page="online" class="nav" title="在线资源"><svg class="ui-icon" aria-hidden="true"><use href="#i-globe"/></svg><span>在线资源</span></button>
+      <button data-page="resources" class="nav" title="资源与维护"><svg class="ui-icon" aria-hidden="true"><use href="#i-box"/></svg><span>资源与维护</span></button>
+      <button data-page="services" class="nav" title="服务与日志"><svg class="ui-icon" aria-hidden="true"><use href="#i-services"/></svg><span>服务与日志</span></button>
+      <button data-page="settings" class="nav" title="设置"><svg class="ui-icon" aria-hidden="true"><use href="#i-settings"/></svg><span>设置</span></button>
     </nav>
-    <div class="divider"></div>
-    <div class="eyebrow">现有工作流</div>
-    <div id="templates"></div>
-    <div class="side-bottom"><strong id="connection">ComfyUI 未连接</strong><small id="endpoint">本机绘图环境</small><button id="connect">连接已有服务</button><button id="preview" class="ghost">A 测界面预览</button></div>
+    <div class="shortcuts">
+      <button id="shortcut-toggle" class="nav-label" aria-expanded="true" aria-controls="templates">常用工作流 <svg class="ui-icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <div id="templates"></div>
+    </div>
+    <div class="side-bottom">
+      <div class="connection-line"><strong id="connection">ComfyUI 未连接</strong><button type="button" id="connect" title="连接已有服务" aria-label="连接已有服务"><svg class="ui-icon" aria-hidden="true"><use href="#i-link"/></svg></button></div>
+      <small id="endpoint">本机绘图环境</small>
+      <button id="preview" class="ghost" title="A 测界面预览"><svg class="ui-icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>A 测界面预览</span></button>
+    </div>
   </aside>
   <div id="pages">
-    <section id="page-home" class="page" aria-label="首页">
-      <header class="page-head"><div><span class="eyebrow">HOME</span><h1>从这里开始</h1></div><div class="header-actions"><button id="home-refresh">刷新服务状态</button></div></header>
-      <div class="page-body">
+    <section id="page-home" class="page" aria-label="工作台">
+      <div class="studio-home">
         <div class="entry-row">
-          <button class="entry" data-entry="graph"><span class="entry-kicker">节点模式</span><strong>完整节点画布</strong><span>直接使用 ComfyUI 原生画布，所有节点与子图可编辑。</span></button>
-          <button class="entry" data-entry="parameters"><span class="entry-kicker">表单模式</span><strong>简洁参数表单</strong><span>读取同一张图的可编辑参数，修改即同步回画布。</span></button>
-          <button class="entry" data-entry="start"><span class="entry-kicker">新建</span><strong>导入或空白</strong><span>拖入／选择／粘贴 JSON，或从模板与空白画布开始。</span></button>
+          <section class="studio-hero" aria-labelledby="studio-heading">
+            <div class="hero-kicker">YINGZUO STUDIO</div>
+            <h1 id="studio-heading">创作工作台</h1>
+            <div class="hero-actions">
+              <button class="primary" data-entry="start"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg>新建工作流</button>
+              <button class="hero-import" data-entry="import"><svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg>导入 JSON</button>
+            </div>
+          </section>
+          <div class="start-actions">
+            <button class="entry" data-entry="graph"><span class="action-icon"><svg class="ui-icon" aria-hidden="true"><use href="#i-workflow"/></svg></span><span><strong>节点画布</strong><small>编辑 ComfyUI 工作流</small></span><svg class="ui-icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></button>
+            <button class="entry" data-entry="parameters"><span class="action-icon"><svg class="ui-icon" aria-hidden="true"><use href="#i-sliders"/></svg></span><span><strong>参数表单</strong><small>调整提示词和参数</small></span><svg class="ui-icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></button>
+            <button class="entry" data-entry="video"><span class="action-icon"><svg class="ui-icon" aria-hidden="true"><use href="#i-video"/></svg></span><span><strong>视频创作</strong><small>文生视频与图生视频</small></span><svg class="ui-icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></button>
+            <button class="entry" data-entry="templates"><span class="action-icon"><svg class="ui-icon" aria-hidden="true"><use href="#i-templates"/></svg></span><span><strong>模板库</strong><small>从已有模板开始</small></span><svg class="ui-icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></button>
+          </div>
         </div>
-        <h2 class="section-title">本机服务</h2>
-        <div id="service-cards" class="cards">
-          <div class="card" id="home-comfy"><p class="muted">正在检测…</p></div>
-          <div class="card" id="home-lm" hidden></div>
+        <div class="home-grid">
+          <div class="home-column">
+            <section class="recent-art" aria-labelledby="art-heading">
+              <div class="section-head"><h2 id="art-heading">最近作品</h2><button id="art-privacy" class="icon-only" aria-label="隐藏作品预览" title="隐藏作品预览"><svg class="ui-icon" aria-hidden="true"><use href="#i-eye"/></svg><svg class="ui-icon" aria-hidden="true"><use href="#i-hide"/></svg></button>
+                <button class="text-link" data-jump="assets">全部作品 <svg class="ui-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+              </div>
+              <div id="recent-art" aria-label="最近作品预览"></div>
+            </section>
+            <section aria-labelledby="draft-heading">
+              <div class="section-head"><h2 id="draft-heading">最近工作流</h2><button class="text-link" data-jump="create">进入工作区 <svg class="ui-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+              <div id="recent-tabs"></div>
+            </section>
+          </div>
+          <div class="home-column">
+            <section aria-labelledby="service-heading">
+              <div class="section-head"><h2 id="service-heading">本机服务</h2><button id="home-refresh" class="icon-only" title="刷新服务状态" aria-label="刷新服务状态"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
+              <div id="service-cards">
+                <div class="card" id="home-comfy"><p class="muted">正在检测…</p></div>
+                <div class="card" id="home-video" hidden></div>
+                <div class="card" id="home-lm" hidden></div>
+                <button class="text-link to-services" data-jump="services">服务与日志 <svg class="ui-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+              </div>
+            </section>
+            <section aria-labelledby="storage-heading">
+              <div class="section-head"><h2 id="storage-heading">本地存储</h2></div>
+              <div id="data-info"></div>
+            </section>
+          </div>
         </div>
-        <h2 class="section-title">最近的工作副本</h2>
-        <div id="recent-tabs" class="list"></div>
-        <h2 class="section-title">数据</h2>
-        <div id="data-info" class="list"></div>
       </div>
     </section>
     <main id="page-create" class="page" hidden>
-      <header><div><span class="eyebrow">CREATE</span><h1>创作工作区</h1></div><div class="header-actions"><button id="import">导入 JSON</button><button id="blank">空白画布</button><button id="save">保存草稿</button><button id="tpl-save" title="把当前标签保存为模板新版本">存为模板</button><button id="tpl-form" title="编辑表单字段与映射">表单设置</button><button id="diag" title="核对节点、模型与 LM Studio 清单">诊断</button><button id="deps" title="缺失模型与节点的补齐计划">补齐依赖</button><button id="export" class="primary">导出 JSON 副本</button></div></header>
-      <div class="tab-row"><div id="tabs" role="tablist" aria-label="桌面工作流标签"></div><button id="new-tab" title="新建标签（起始页）">＋</button><button id="rename" title="重命名当前标签">重命名</button><button id="duplicate" title="新建当前工作流副本">复制标签</button></div>
-      <section class="toolbar"><div class="mode-buttons" aria-label="编辑模式"><button data-mode="graph">节点画布</button><button data-mode="parameters">参数表单</button><button data-mode="app">官方 App Mode</button></div><div class="run-bar"><button id="run-task" class="primary" title="运行当前标签（Ctrl+Enter）" disabled>运行</button><button id="run-batch" disabled>批量…</button><button id="run-refs" disabled title="为 LoadImage 节点选择本地参考图，运行时自动上传">参考图…</button><button id="run-enhance" disabled title="只运行 Gemma 润色节点，不出图">仅润色</button><button id="pkg-export" title="导出当前图与参考素材为一个文件">导出图包</button><button id="pkg-import" title="导入映作图包为新的工作副本">导入图包</button><button id="closed-list" title="重新打开已关闭的标签">最近关闭…</button><span id="run-hint" class="muted">打开工作流并连接 ComfyUI 后可运行</span></div><span id="graph-info">打开一个工作流开始</span></section>
-      <div id="status" role="status" aria-live="polite">工作副本保存在本机，不覆盖原模板。</div>
+      <header class="editor-head">
+        <h1>图像创作</h1>
+        <div class="header-actions">
+          <button id="import"><svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg>导入 JSON</button>
+          <button id="blank"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg>空白画布</button>
+          <span class="editor-divider" aria-hidden="true"></span>
+          <button id="save" title="保存草稿（Ctrl+S）"><svg class="ui-icon" aria-hidden="true"><use href="#i-save"/></svg>保存草稿</button>
+          <button id="export" title="导出 JSON 副本"><svg class="ui-icon" aria-hidden="true"><use href="#i-download"/></svg>导出 JSON</button>
+          <button id="editor-tools-toggle" aria-expanded="false" aria-controls="editor-tools"><svg class="ui-icon" aria-hidden="true"><use href="#i-settings"/></svg>工作流工具<span class="editor-chevron" aria-hidden="true"></span></button>
+        </div>
+        <div id="editor-tools" role="group" aria-label="更多工作流工具" hidden>
+          <button id="tpl-save" title="把当前标签保存为模板新版本">存为模板</button>
+          <button id="tpl-form" title="编辑表单字段与映射">表单设置</button>
+          <button id="diag" title="核对节点、模型与 LM Studio 清单">诊断</button>
+          <button id="deps" title="缺失模型与节点的补齐计划">补齐依赖</button>
+          <button id="pkg-import" title="导入映作图包为新的工作副本">导入图包</button>
+          <button id="pkg-export" title="导出当前图与参考素材为一个文件">导出图包</button>
+        </div>
+      </header>
+      <div class="tab-row">
+        <div id="tabs" role="tablist" aria-label="桌面工作流标签"></div>
+        <button id="new-tab" aria-label="新建工作流" title="新建工作流"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg><span>新建标签</span></button>
+        <button id="rename" aria-label="重命名当前标签" title="重命名当前标签"><svg class="ui-icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+        <button id="duplicate" aria-label="复制标签" title="复制工作流与参考图"><svg class="ui-icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+        <button id="closed-list" title="重新打开已关闭的标签"><svg class="ui-icon" aria-hidden="true"><use href="#i-history"/></svg><span>最近关闭</span></button>
+      </div>
+      <section class="toolbar">
+        <div class="mode-buttons" role="group" aria-label="编辑模式">
+          <button data-mode="graph"><svg class="ui-icon" aria-hidden="true"><use href="#i-graph"/></svg>节点画布</button>
+          <button data-mode="parameters"><svg class="ui-icon" aria-hidden="true"><use href="#i-form"/></svg>参数表单</button>
+          <button data-mode="app" title="ComfyUI 官方 App Mode">App Mode</button>
+        </div>
+        <div class="run-bar">
+          <button id="run-refs" disabled title="为 LoadImage 节点选择本地参考图，运行时自动上传"><svg class="ui-icon" aria-hidden="true"><use href="#i-image"/></svg>参考图</button>
+          <button id="run-enhance" disabled title="只运行 Gemma 润色节点，不出图"><svg class="ui-icon" aria-hidden="true"><use href="#i-sparkles"/></svg>仅润色</button>
+          <button id="run-batch" disabled title="批量生成">批量</button>
+          <button id="run-task" class="primary" title="运行当前标签（Ctrl+Enter）" disabled><svg class="ui-icon" aria-hidden="true"><use href="#i-play"/></svg>运行<kbd aria-hidden="true">Ctrl ↵</kbd></button>
+        </div>
+      </section>
+      <div class="editor-notice">
+        <div id="status" role="status" aria-live="polite">工作副本保存在本机，不覆盖原模板。</div>
+        <span id="run-hint" class="muted">打开工作流并连接 ComfyUI 后可运行</span>
+      </div>
       <section id="editor-portal" aria-label="工作流编辑区域">
-        <div id="empty"><span class="empty-mark">↗</span><h2>从真实工作流开始</h2><p>选择左侧模板，或点击 ＋ 打开起始页。节点画布直接使用当前 ComfyUI，参数表单读取同一张图。</p><p>没有运行中的 ComfyUI 时，可在首页“本机服务”中按需启动。</p></div>
-        <div id="parameters" hidden><div class="form-note"><strong>与真实画布共享参数</strong><span>修改后自动同步并保存；已连线或暂不支持的控件保持在节点画布中编辑。</span><button id="refresh-fields">从画布刷新参数</button></div><div id="fields"></div></div>
+        <div id="empty">
+          <div class="editor-welcome">
+            <svg class="editor-sketch" viewBox="0 0 280 128" fill="none" aria-hidden="true">
+              <path d="M76 37 C110 37 90 70 134 70 M161 70 C185 70 162 45 210 45" stroke="var(--accent)" stroke-width="1.5"/>
+              <path d="M89 99 C118 99 94 81 136 81 M158 81 C196 81 173 105 204 105" stroke="currentColor" stroke-dasharray="4 4" stroke-width="1.5"/>
+              <g fill="var(--panel2)" stroke="currentColor">
+                <rect x="10" y="10" width="66" height="51" rx="8"/><rect x="36" y="79" width="53" height="37" rx="7"/>
+                <rect x="210" y="19" width="59" height="51" rx="8"/>
+              </g>
+              <path d="M11 25H75 M211 34H268 M46 91H71 M46 97H61 M46 103H76 M20 35H43 M20 41H58 M20 47H50" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <g fill="var(--accent)">
+                <circle cx="76" cy="37" r="4"/><circle cx="210" cy="45" r="4"/><circle cx="20" cy="18" r="2.5"/><circle cx="220" cy="27" r="2.5"/>
+                <circle cx="250" cy="45" r="4" opacity=".8"/>
+                <path d="M218 61L231 44L243 56L248 51L260 61Z" opacity=".7"/>
+                <path d="M163 6Q163 15 171 15Q163 15 163 24Q163 15 155 15Q163 15 163 6M99 9Q99 14 104 14Q99 14 99 19Q99 14 94 14Q99 14 99 9"/>
+              </g>
+              <g fill="currentColor"><circle cx="89" cy="99" r="3.5"/><circle cx="204" cy="105" r="3.5"/></g>
+              <rect x="110" y="35" width="61" height="62" rx="15" fill="var(--hero-surface)" stroke="var(--accent)" stroke-width="1.4"/>
+              <use href="#i-graph" x="126" y="52" width="29" height="29" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <h2>打开一个工作流</h2>
+            <p>从模板或空白画布开始，也可以导入已有的工作流。</p>
+            <div class="editor-choices">
+              <button id="empty-new" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg>新建工作流</button>
+              <button id="empty-import"><svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg>导入 JSON</button>
+            </div>
+            <p>连接 ComfyUI 后，可在节点画布和参数表单之间切换。</p>
+          </div>
+        </div>
+        <div id="parameters" hidden>
+          <div class="form-note"><strong><svg class="ui-icon" aria-hidden="true"><use href="#i-form"/></svg>参数表单</strong><span>修改会同步到画布并保存。已连线的参数请在节点画布中编辑。</span><button id="refresh-fields"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg>从画布刷新</button></div>
+          <div id="fields"></div>
+        </div>
         <div id="start" class="start" hidden>
-          <div class="start-head"><h2>新建工作流</h2><button id="start-close" class="ghost">取消</button></div>
-          <div id="dropzone" class="dropzone" tabindex="0">把 ComfyUI 工作流 JSON 拖到这里<br><small>只解析数据，不会执行脚本、安装插件或下载模型</small></div>
-          <div class="start-grid">
-            <div><h3>选择文件</h3><button id="start-file">选择 JSON 文件…</button></div>
-            <div><h3>空白画布</h3><button id="start-blank">创建空白画布</button></div>
-            <div class="wide"><h3>粘贴 JSON</h3><textarea id="paste" rows="5" placeholder="粘贴 UI 格式或 API 格式工作流"></textarea><button id="paste-import">导入粘贴内容</button></div>
-            <div class="wide"><h3>从模板开始</h3><div id="start-templates" class="chips"></div></div>
+          <div class="editor-start-sheet">
+            <div class="start-head"><h2>新建工作流</h2><button id="start-close" class="ghost">取消</button></div>
+            <div class="editor-imports">
+              <div id="dropzone" class="dropzone">
+                <button id="start-file">
+                  <svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg><strong>拖入工作流 JSON</strong>
+                  <span>选择本机文件</span>
+                </button>
+              </div>
+              <div class="editor-paste">
+                <label for="paste"><svg class="ui-icon" aria-hidden="true"><use href="#i-file"/></svg>粘贴 JSON</label>
+                <textarea id="paste" rows="3" spellcheck="false" placeholder="支持 ComfyUI 工作流和 API 格式"></textarea>
+                <button id="paste-import">导入粘贴内容</button>
+              </div>
+            </div>
+            <p class="editor-import-hint">仅解析工作流数据，不执行脚本、安装插件或下载模型。</p>
+            <div class="editor-sources">
+              <div class="editor-presets">
+                <h3><svg class="ui-icon" aria-hidden="true"><use href="#i-templates"/></svg>从模板开始</h3>
+                <div id="start-templates" class="chips"></div>
+              </div>
+              <button id="start-blank"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg>创建空白画布</button>
+            </div>
           </div>
         </div>
       </section>
-      <footer><span id="save-state">独立工作副本 · 本机保存</span><span id="transport">尚未检测 WebSocket</span></footer>
+      <footer>
+        <span id="save-state">独立工作副本 · 本机保存</span>
+        <span id="graph-info">打开一个工作流开始</span>
+        <span id="transport">尚未检测 WebSocket</span>
+      </footer>
     </main>
+    <section id="page-video" class="page" hidden aria-label="视频创作">
+      <header class="page-head">
+        <div><span class="eyebrow">FREEVIDEO</span><h1>视频创作</h1></div>
+        <div class="header-actions">
+          <button data-vop="refresh"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg>刷新状态</button>
+          <button data-vop="queue"><svg class="ui-icon" aria-hidden="true"><use href="#i-queue"/></svg>任务队列</button>
+        </div>
+      </header>
+      <div class="page-body video-layout">
+        <form id="clip-form" class="card" autocomplete="off">
+          <div class="clip-modes" role="group" aria-label="生成方式">
+            <button type="button" data-clip-mode="t2v" aria-pressed="true"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7V4h16v3M12 4v16m-4 0h8"/></svg>文生视频</button>
+            <button type="button" data-clip-mode="i2v" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#i-image"/></svg>图生视频</button>
+          </div>
+          <fieldset id="clip-inputs">
+            <div id="clip-media" hidden>
+              <div class="clip-label">
+                <strong>画面素材</strong><span>至少选一张</span>
+                <button type="button" data-pick-clip="refs"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg>添加参考图 <span id="clip-ref-count">0 / 32</span></button>
+              </div>
+              <div id="clip-frames"></div>
+              <div id="clip-refs"></div>
+            </div>
+            <label for="clip-prompt" class="clip-label"><strong>画面描述</strong><span id="clip-count"></span></label>
+            <textarea id="clip-prompt" required maxlength="20000" rows="5" placeholder="描述主体、动作和镜头运动…&#10;例如，傍晚的湖面上，纸船顺着涟漪缓慢漂向右侧，镜头贴近水面跟随。"></textarea>
+            <div class="clip-label"><strong id="clip-ratio-label">画幅</strong></div>
+            <div class="clip-ratios" role="group" aria-labelledby="clip-ratio-label">
+              <button type="button" data-ratio="16:9" aria-pressed="true">16:9</button>
+              <button type="button" data-ratio="9:16" aria-pressed="false">9:16</button>
+              <button type="button" data-ratio="1:1" aria-pressed="false">1:1</button>
+              <button type="button" data-ratio="4:3" aria-pressed="false">4:3</button>
+              <div class="clip-all-ratios">
+                <select id="clip-aspect" aria-label="全部画幅与自定义尺寸"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>3:2</option><option>2:3</option><option>21:9</option><option value="custom">自定义尺寸</option></select>
+                <span aria-hidden="true" id="clip-aspect-label">更多</span>
+              </div>
+            </div>
+            <div class="clip-dimensions">
+              <label hidden>宽度（像素）<input id="clip-width" type="number" step="32" min="256" max="4096" value="1344" required disabled></label>
+              <label hidden>高度（像素）<input id="clip-height" type="number" step="32" min="256" max="4096" value="768" required disabled></label>
+            </div>
+            <div class="clip-options">
+              <label>时长<span class="clip-time"><input aria-label="时长（秒）" id="clip-seconds" type="number" min="1.625" max="60" step="any" value="4" required><span>秒</span></span></label>
+              <label>生成质量<select id="clip-quality"><option value="light">轻量</option><option value="medium">标准</option><option value="high">高清</option><option value="max">最高</option></select></label>
+              <label>种子<input id="clip-seed" type="number" min="0" max="9007199254740991" step="1" placeholder="随机"></label>
+            </div>
+          </fieldset>
+          <div class="clip-footer">
+            <p id="clip-note" role="status" aria-live="polite">预检可查看实际尺寸、时长和帧数，不生成视频。</p>
+            <div class="clip-submit">
+              <button id="clip-plan" type="button" disabled><svg class="ui-icon" aria-hidden="true"><use href="#i-sliders"/></svg>预检参数</button>
+              <button id="clip-run" class="primary" type="submit" disabled><svg class="ui-icon" aria-hidden="true"><use href="#i-play"/></svg><span>加入队列</span></button>
+            </div>
+          </div>
+        </form>
+        <div class="clip-side">
+          <div class="card" id="clip-service" aria-live="polite">正在检测 FreeVideo…</div>
+          <section class="card clip-recent">
+            <h3>最近的视频<button type="button" class="ghost" data-vop="assets">全部作品<svg class="ui-icon" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></button></h3>
+            <div id="clip-list"></div>
+          </section>
+        </div>
+      </div>
+    </section>
     <section id="page-templates" class="page" hidden aria-label="模板库">
-      <header class="page-head"><div><span class="eyebrow">TEMPLATES</span><h1>模板库</h1></div><div class="header-actions"><button id="tpl-browse">在线模板库…</button><button id="tpl-online">从链接导入…</button><button id="tpl-builtins">导入内置五个模板</button><button id="tpl-import" class="primary">导入模板…</button></div></header>
-      <div class="page-body"><div class="actions"><input id="tpl-search" placeholder="搜索名称、标签、文件夹"><select id="tpl-folder"><option value="">全部文件夹</option></select><label><input type="checkbox" id="tpl-fav"> 只看收藏</label></div><div id="tpl-list" class="list"></div></div>
+      <header class="page-head"><div><span class="eyebrow">TEMPLATES</span><h1>模板库</h1></div>
+        <div class="header-actions">
+          <button id="tpl-browse"><svg class="ui-icon" aria-hidden="true"><use href="#i-globe"/></svg>在线模板库</button>
+          <button id="tpl-online"><svg class="ui-icon" aria-hidden="true"><use href="#i-link"/></svg>从链接导入</button>
+          <button id="tpl-builtins" title="导入五个内置工作流模板">导入内置模板</button>
+          <button id="tpl-import" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg>导入模板</button>
+        </div>
+      </header>
+      <div class="page-body">
+        <div class="library-tools">
+          <div class="library-search"><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg><input id="tpl-search" type="search" placeholder="搜索名称、标签或文件夹" aria-label="搜索模板"></div>
+          <select id="tpl-folder" aria-label="模板文件夹"><option value="">全部文件夹</option></select>
+          <label class="tpl-favorite-filter"><input type="checkbox" id="tpl-fav">只看收藏</label>
+          <span id="tpl-count" class="muted" role="status"></span>
+          <div class="library-layout" role="group" aria-label="模板视图">
+            <button data-layout="grid" aria-pressed="true" aria-label="模板网格" title="网格视图"><svg class="ui-icon" aria-hidden="true"><use href="#i-grid"/></svg></button>
+            <button data-layout="list" aria-pressed="false" aria-label="模板列表" title="列表视图"><svg class="ui-icon" aria-hidden="true"><use href="#i-list"/></svg></button>
+          </div>
+        </div>
+        <div id="tpl-list" class="list"></div>
+      </div>
     </section>
     <section id="page-online" class="page" hidden aria-label="在线资源">
-      <header class="page-head"><div><span class="eyebrow">ONLINE</span><h1>在线资源</h1></div><div class="header-actions"><button id="on-link">粘贴链接…</button></div></header>
-      <div class="page-body"><div class="actions"><select id="on-provider"><option value="huggingface">Hugging Face</option><option value="civitai">Civitai</option></select><input id="on-q" placeholder="搜索模型"><button id="on-search" class="primary">搜索</button></div>
+      <header class="page-head"><div><span class="eyebrow">ONLINE</span><h1>在线资源</h1></div><div class="header-actions"><button id="on-link"><svg class="ui-icon" aria-hidden="true"><use href="#i-link"/></svg>粘贴链接…</button></div></header>
+      <div class="page-body"><div class="actions provider-search"><select id="on-provider" aria-label="资源平台"><option value="huggingface">Hugging Face</option><option value="civitai">Civitai</option></select><input id="on-q" type="search" aria-label="搜索模型" placeholder="输入模型名称或关键词"><button id="on-search" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg>搜索</button></div>
       <p class="notice">联网失败只影响本页，不影响本地创作。下载只保存到你确认的目录，不自动安装插件。</p>
       <div id="on-results" class="list"></div><button id="on-more" hidden>下一页</button>
-      <h2 class="section-title">下载</h2><div id="dl-list" class="list"></div></div>
+      <h2 class="section-title">下载记录</h2><div id="dl-list" class="list"></div></div>
     </section>
     <section id="page-assets" class="page" hidden aria-label="作品与收藏">
-      <header class="page-head"><div><span class="eyebrow">GALLERY</span><h1>作品与收藏</h1></div><div class="header-actions"><button id="as-scan">扫描输出目录</button><button id="as-open-output">打开输出目录</button><button id="as-open-fav">打开收藏目录</button></div></header>
-      <div class="page-body"><div class="actions"><button id="as-tab-all" class="primary" aria-pressed="true">全部作品</button><button id="as-tab-fav" aria-pressed="false">收藏板</button><input id="as-q" type="search" placeholder="搜索文件名或生成信息" aria-label="搜索作品文件名或生成信息"><span id="as-count" class="muted" role="status"></span></div>
+      <header class="page-head"><div><span class="eyebrow">GALLERY</span><h1>作品与收藏</h1></div>
+        <div class="header-actions">
+          <button id="as-scan"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg>扫描输出目录</button>
+          <button id="as-open-fav"><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg>打开收藏目录</button>
+          <button id="as-open-output" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-folder"/></svg>打开输出目录</button>
+        </div>
+      </header>
+      <div class="page-body">
+        <div class="library-tools">
+          <div class="library-tabs" role="group" aria-label="作品分类">
+            <button id="as-tab-all" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#i-image"/></svg>全部作品</button>
+            <button id="as-tab-fav" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg>收藏板</button>
+          </div>
+          <span id="as-count" class="muted" role="status"></span>
+          <div class="library-search"><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg><input id="as-q" type="search" placeholder="搜索文件名或生成信息" aria-label="搜索作品文件名或生成信息"></div>
+          <div class="library-layout" role="group" aria-label="作品视图">
+            <button data-layout="grid" aria-pressed="true" aria-label="作品网格" title="网格视图"><svg class="ui-icon" aria-hidden="true"><use href="#i-grid"/></svg></button>
+            <button data-layout="list" aria-pressed="false" aria-label="作品列表" title="列表视图"><svg class="ui-icon" aria-hidden="true"><use href="#i-list"/></svg></button>
+          </div>
+        </div>
         <div id="as-grid" class="asset-grid"></div><div id="as-board" class="fav-board" hidden></div>
         <div class="actions"><button id="as-more" hidden>加载更多</button><button id="as-fav-prev" hidden>上一页收藏</button><button id="as-fav-next" hidden>下一页收藏</button></div></div>
     </section>
     <section id="page-resources" class="page" hidden aria-label="资源与维护">
-      <header class="page-head"><div><span class="eyebrow">RESOURCES</span><h1>资源与维护</h1></div><div class="header-actions"><button id="rs-scan" class="primary">扫描本地模型</button><button id="rs-refs">引用诊断</button></div></header>
+      <header class="page-head"><div><span class="eyebrow">RESOURCES</span><h1>资源与维护</h1></div><div class="header-actions"><button id="rs-scan" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg>扫描本地模型</button><button id="rs-refs"><svg class="ui-icon" aria-hidden="true"><use href="#i-workflow"/></svg>引用诊断</button></div></header>
       <div class="page-body">
         <div id="rs-models" class="list"><div class="empty-state"><h3>尚未扫描模型</h3><p>点击「扫描本地模型」读取 ComfyUI 模型目录与 extra_model_paths.yaml。</p></div></div>
-        <h2 class="section-title">插件</h2><div class="actions"><button id="rs-plugins">读取插件列表</button><button id="rs-install">从 Git 地址安装…</button></div><div id="rs-plugin-list" class="list"></div>
-        <h2 class="section-title">备份、更新与恢复（所有改动都经维护事务：先备份，失败自动恢复）</h2>
-        <div class="actions"><button id="rs-backup">立即备份 ComfyUI</button><button id="rs-backups">查看备份</button><button id="rs-prune">按保留策略清理旧备份</button><button id="rs-update-comfy">更新 ComfyUI 到指定版本…</button><button id="rs-tx">维护记录</button><button id="rs-trash">回收区</button><button id="rs-appbk">应用数据备份</button></div>
-        <div id="rs-pending" class="list"></div><div id="rs-maint" class="list"></div>
+        <div class="maintenance"><h2 class="section-title">自定义节点与插件</h2><div class="actions"><button id="rs-plugins"><svg class="ui-icon" aria-hidden="true"><use href="#i-list"/></svg>读取插件列表</button><button id="rs-install"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg>从 Git 地址安装…</button></div><div id="rs-plugin-list" class="list"></div></div>
+        <div class="maintenance"><h2 class="section-title">备份、更新与恢复</h2><p class="muted">更新前会先备份，更新失败时自动恢复。</p>
+        <div class="actions"><button id="rs-backup"><svg class="ui-icon" aria-hidden="true"><use href="#i-drive"/></svg>立即备份 ComfyUI</button><button id="rs-backups"><svg class="ui-icon" aria-hidden="true"><use href="#i-history"/></svg>查看备份</button><button id="rs-prune">按保留策略清理旧备份</button><button id="rs-update-comfy"><svg class="ui-icon" aria-hidden="true"><use href="#i-download"/></svg>更新 ComfyUI 到指定版本…</button><button id="rs-tx">维护记录</button><button id="rs-trash">回收区</button><button id="rs-appbk"><svg class="ui-icon" aria-hidden="true"><use href="#i-box"/></svg>应用数据备份</button></div>
+        <div id="rs-pending" class="list"></div><div id="rs-maint" class="list"></div></div>
       </div>
     </section>
     <section id="page-queue" class="page" hidden aria-label="任务队列">
-      <header class="page-head"><div><span class="eyebrow">QUEUE</span><h1>任务队列</h1></div><div class="header-actions"><button id="queue-pause">暂停提交</button><button id="queue-resume">继续</button><button id="queue-refresh">刷新</button></div></header>
+      <header class="page-head"><div><span class="eyebrow">QUEUE</span><h1>任务队列</h1></div><div class="header-actions"><button id="queue-pause"><svg class="ui-icon" aria-hidden="true"><use href="#i-pause"/></svg>暂停提交</button><button id="queue-resume"><svg class="ui-icon" aria-hidden="true"><use href="#i-play"/></svg>继续</button><button id="queue-refresh"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button></div></header>
       <div class="page-body"><div id="queue-state" class="muted"></div><div id="queue-list" class="list"></div></div>
     </section>
     <section id="page-services" class="page" hidden aria-label="服务与日志">
-      <header class="page-head"><div><span class="eyebrow">SERVICES</span><h1>服务与日志</h1></div><div class="header-actions"><button id="logs-refresh">刷新日志</button><button id="open-logs">打开日志目录</button><button id="export-diag" class="primary">导出诊断信息</button></div></header>
+      <header class="page-head"><div><span class="eyebrow">SERVICES</span><h1>服务与日志</h1></div><div class="header-actions"><button id="logs-refresh"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg>刷新日志</button><button id="open-logs"><svg class="ui-icon" aria-hidden="true"><use href="#i-folder"/></svg>打开日志目录</button><button id="export-diag" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-download"/></svg>导出诊断信息</button></div></header>
       <div class="page-body">
         <div id="service-detail" class="cards">
           <div class="card" id="detail-comfy" hidden></div>
+          <div class="card" id="detail-video" hidden></div>
           <div class="card" id="detail-lm" hidden></div>
         </div>
-        <h2 class="section-title">版本与更新（这里只检测；执行更新与恢复在“资源与维护”，均先备份）</h2><div class="actions"><button id="up-check">检查 ComfyUI 与插件</button><button id="up-fetch">联网获取远端版本</button><button id="up-app">检查映作新版本</button></div><div id="up-result" class="list"></div>
+        <h2 class="section-title">版本与更新</h2><p class="muted">在这里检查版本，前往「资源与维护」执行更新或恢复。</p><div class="actions"><button id="up-check">检查 ComfyUI 与插件</button><button id="up-fetch">联网获取远端版本</button><button id="up-app">检查映作新版本</button></div><div id="up-result" class="list"></div>
         <h2 class="section-title">ComfyUI 输出（本应用启动时）</h2><pre id="comfy-log" class="log">—</pre>
         <h2 class="section-title">映作日志（已脱敏）</h2><pre id="app-log" class="log">—</pre>
       </div>
     </section>
     <section id="page-settings" class="page" hidden aria-label="设置">
-      <header class="page-head"><div><span class="eyebrow">SETTINGS</span><h1>设置</h1></div><div class="header-actions"><button id="settings-reload">重新读取</button><button id="settings-save" class="primary">保存设置</button></div></header>
+      <header class="page-head"><div><span class="eyebrow">SETTINGS</span><h1>设置</h1></div><div class="header-actions"><button id="settings-reload"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg>重新读取</button><button id="settings-save" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-save"/></svg>保存设置</button></div></header>
       <div class="page-body">
+        <div class="settings-layout">
+          <nav id="settings-index" aria-label="设置分类"></nav>
+          <div class="settings-panels">
         <div id="settings-issues"></div>
         <form id="settings-form" class="settings" autocomplete="off"></form>
-        <h2 class="section-title">在线来源凭据</h2>
+        <h2 class="section-title" id="credential-title">在线来源凭据</h2>
         <div id="credentials" class="list"></div>
-        <h2 class="section-title">迁移</h2>
+        <h2 class="section-title" id="migration-title">迁移</h2>
         <div class="list"><div class="row"><span>A 测浏览器草稿（需先在 A 测页面“导出草稿”）</span><button id="import-alpha">导入 A 测草稿…</button></div></div>
+          </div>
+        </div>
       </div>
     </section>
   </div>
@@ -149,6 +432,8 @@
   <script src="ui/online.js"></script>
   <script src="ui/updates.js"></script>
   <script src="ui/assets.js"></script>
+  <script src="ui/video.js"></script>
   <script src="ui/resources.js"></script>
+  <script src="ui/studio.js"></script>
 </body>
 </html>

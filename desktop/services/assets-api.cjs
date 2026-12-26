@@ -11,7 +11,7 @@ const {AssetFiles} = require('./asset-files.cjs');
 const {FavoritesBoard, arrangeAlbum} = require('./favorites.cjs');
 const {applyOutputPrefix} = require('./output-prefix.cjs');
 
-function createAssetsMethods({electron, layout, configRepo, db: givenDb = null, getWindow = () => null, logger = null}) {
+function createAssetsMethods({electron, layout, configRepo, db: givenDb = null, getWindow = () => null, logger = null, freevideo}) {
   let db = givenDb, ownDb = false;
   const getDb = () => {
     if (!db) { const {Database} = require('../repositories/database.cjs'); db = Database.open(layout.database); ownDb = true; }
@@ -60,6 +60,12 @@ function createAssetsMethods({electron, layout, configRepo, db: givenDb = null, 
     return r.filePaths[0];
   }
   const methods = {
+    'video.referenceThumbnail': async id => {
+      if (!freevideo) throw new AppError(CODES.SERVICE_UNAVAILABLE, '视频服务不可用。');
+      const file = freevideo.referencePath(id);
+      const t = await idx().thumbnailFile(file, {size: 256});
+      return {dataUrl: 'data:image/webp;base64,' + (await fs.promises.readFile(t.path)).toString('base64')};
+    },
     'assets.scan': (opts = {}) => idx().scan({rootId: opts.rootId ?? null}),
     'assets.watch': () => ({watching: idx().watch()}),
     'assets.list': (q = {}) => idx().list(q),

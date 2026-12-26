@@ -5,11 +5,21 @@ const yz = window.yingzuo, S = window.yzShell;
 const q = s => document.querySelector(s);
 const {esc, toast, call, swallow, modal} = S;
 const size = b => b == null ? '' : b > 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`;
+const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+// 两个库各自保留视图，切换只改变排版，不清空搜索、缩略图或已加载的分页。
+for (const group of document.querySelectorAll('.library-layout')) {
+  group.addEventListener('click', e => {
+    const next = e.target.closest('[data-layout]');
+    if (!next) return;
+    for (const b of group.querySelectorAll('[data-layout]')) b.setAttribute('aria-pressed', String(b === next));
+    group.closest('.page').dataset.layout = next.dataset.layout;
+  });
+}
 const PAGE_SIZE = 60;
 // 后端文件池有两个 worker。旧页面的在途请求也占用名额，避免快速切页时堆积任务。
 const THUMB_CONCURRENCY = 2;
 let tab = 'all', revision = 0, nextOffset = null, boardOffset = 0, viewerRequest = 0;
-let searchTimer, resizeTimer, thumbObserver, thumbsInFlight = 0;
+let searchTimer, resizeTimer, thumbObserver, thumbsInFlight = 0, boardWidth = 0;
 const pendingThumbs = new Set(), boardThumbs = new Map();
 async function thumb(id, px) {
   try {
@@ -25,7 +35,7 @@ async function boardThumb(id) {
   return url;
 }
 async function fillThumb(el, request) {
-  const url = await (el.dataset.thumb ? thumb(el.dataset.thumb, 256) : boardThumb(el.dataset.favThumb));
+  const url = await (el.dataset.thumb ? thumb(el.dataset.thumb, el.clientWidth > 256 ? 512 : 256) : boardThumb(el.dataset.favThumb));
   if (request !== revision || S.page !== 'assets' || !el.isConnected) return;
   if (!url) { el.textContent = '无缩略图'; return; }
   const image = new Image();
@@ -62,8 +72,14 @@ function beginListing(refresh = true) {
   return request;
 }
 function assetCard(a) {
-  const details = [a.width && a.height ? `${a.width}×${a.height}` : '', a.taskId ? '任务' : ''].filter(Boolean).join(' · ');
-  return `<button class="asset-card" data-asset="${esc(a.id)}" title="${esc(a.path)}"><span class="thumb" ${a.kind === 'image' ? `data-thumb="${esc(a.id)}"` : ''}>${a.kind === 'image' ? '…' : esc(a.format ?? a.kind)}</span><span class="cap"><span class="asset-name">${esc(a.name)}</span>${details ? `<small class="muted">${esc(details)}</small>` : ''}</span></button>`;
+  const format = esc(a.format?.toUpperCase()), video = a.kind === 'video';
+  const details = [a.width && a.height ? `${a.width} × ${a.height}` : '', size(a.size)].filter(Boolean).join(' · ');
+  return `<button class="asset-card" data-asset="${esc(a.id)}" data-kind="${esc(a.kind)}" title="${esc(a.path)}">
+    <span class="thumb" ${a.kind === 'image' ? `data-thumb="${esc(a.id)}"` : ''}>${icon(video ? 'play' : 'image')}</span>
+    <span class="cap"><span class="asset-name">${esc(a.name)}</span>
+      <small class="muted">${esc(details)}${a.taskId ? `<span class="asset-linked" title="来自任务 ${esc(a.taskId)}" aria-label="来自生成任务">${icon('workflow')}</span>` : ''}</small>
+      <span class="asset-format">${video ? '视频 · ' : ''}${format}</span>
+    </span>${icon('arrow-up-right')}</button>`;
 }
 function startSearch(delayed = false) {
   clearTimeout(searchTimer);
@@ -86,7 +102,8 @@ async function loadAll(request, offset = 0) {
     const r = await call(response);
     if (request !== revision) return;
     nextOffset = r.nextOffset;
-    q('#as-count').textContent = query ? `找到 ${r.total} 张` : `共 ${r.total} 张`;
+    const hasVideo = r.items.some(a => a.kind === 'video') || (offset && grid.querySelector('[data-kind="video"]'));
+    q('#as-count').textContent = `${query ? '找到' : '共'} ${r.total} ${hasVideo ? '件作品' : '张'}`;
     if (grid.lastElementChild?.matches('.err')) grid.lastElementChild.remove();
     const start = grid.childElementCount;
     grid.insertAdjacentHTML('beforeend', r.items.map(assetCard).join(''));
@@ -95,8 +112,8 @@ async function loadAll(request, offset = 0) {
       if (el) thumbObserver.observe(el);
     }
     if (!grid.childElementCount) grid.innerHTML = query
-      ? '<div class="empty-state"><h3>没有匹配的作品</h3><button data-clear-search>清除搜索</button></div>'
-      : '<div class="empty-state"><h3>还没有作品</h3><p>点击“扫描输出目录”，或在创作页运行任务后自动出现。</p></div>';
+      ? `<div class="empty-state">${icon('search')}<h3>没有匹配的作品</h3><button data-clear-search>清除搜索</button></div>`
+      : `<div class="empty-state">${icon('image')}<h3>还没有作品</h3><p>生成的图片和视频会显示在这里。已有作品可以从输出目录添加。</p><button data-scan-gallery>扫描输出目录</button></div>`;
     more.hidden = nextOffset == null;
   } catch (e) {
     if (request === revision) {
@@ -115,7 +132,7 @@ async function loadBoard(offset = boardOffset, refresh = true) {
   board.setAttribute('aria-busy', 'true');
   prev.disabled = next.disabled = true;
   try {
-    const width = Math.max(1, board.clientWidth || q('#page-assets .page-body').clientWidth - 20);
+    const width = boardWidth = Math.max(1, board.clientWidth || q('#page-assets .page-body').clientWidth - 20);
     const response = await yz.assets.favorites({offset, limit: PAGE_SIZE, layout: {width, rowHeight: 220, gap: 8}});
     if (request !== revision) return;
     const r = await call(response);
@@ -134,8 +151,9 @@ async function loadBoard(offset = boardOffset, refresh = true) {
     board.innerHTML = cells.map(c => {
       const f = byId.get(c.id), path = f.sourcePath || f.storedPath, name = path.split(/[\\/]/).pop();
       const preview = f.broken ? '<p class="muted">收藏副本已丢失；原图仍在时，可重新收藏以恢复。</p>' : `<button class="fill" data-fav-thumb="${esc(`favorite:${f.id}`)}" aria-label="查看 ${esc(name)}"></button>`;
-      return `<div class="cell" data-cell="${esc(f.id)}" title="${esc(f.storedPath)}${f.sourceMissing ? '（原图已删除）' : ''}">${preview}<button data-unfav="${esc(f.id)}">${f.broken ? '移除失效记录' : '取消收藏'}</button></div>`;
-    }).join('') || '<div class="empty-state"><h3>还没有收藏</h3><p>在作品查看器中点“收藏”。</p></div>';
+      const action = f.broken ? '移除失效记录' : '取消收藏';
+      return `<div class="cell" data-cell="${esc(f.id)}" title="${esc(f.storedPath)}${f.sourceMissing ? '（原图已删除）' : ''}">${preview}<button data-unfav="${esc(f.id)}" aria-label="${action} · ${esc(name)}" title="${action}">${f.broken ? action : icon('star')}</button></div>`;
+    }).join('') || `<div class="empty-state">${icon('star')}<h3>还没有收藏</h3><p>打开一张图片，点「收藏」把它加入收藏板。</p><button data-show-gallery>浏览全部作品</button></div>`;
     for (const [i, el] of [...board.children].entries()) {
       const c = cells[i];
       if (c) Object.assign(el.style, {left: `${c.x}px`, top: `${c.y}px`, width: `${c.width}px`, height: `${c.height}px`});
@@ -158,32 +176,91 @@ function show(which) {
   tab = which;
   for (const id of ['all', 'fav']) {
     const button = q(`#as-tab-${id}`);
-    button.classList.toggle('primary', which === id);
     button.setAttribute('aria-pressed', String(which === id));
   }
   q('#as-grid').hidden = which !== 'all';
   q('#as-board').hidden = which !== 'fav';
-  q('#as-q').hidden = which !== 'all';
+  q('#as-q').hidden = q('#page-assets .library-search').hidden = q('#page-assets .library-layout').hidden = which !== 'all';
   q('#as-more').hidden = q('#as-fav-prev').hidden = q('#as-fav-next').hidden = true;
   q('#as-count').textContent = which === 'fav' ? '正在读取收藏…' : '';
   return which === 'all' ? startSearch() : loadBoard();
 }
-async function openViewer(id, trigger) {
+async function videoDetails(a) {
+  // WebUI 不开放系统文件操作。目录仅供显示，桌面按钮也只向后端传作品 ID。
+  const can = name => typeof yz.supports !== 'function' || yz.supports(name);
+  const [open, reveal] = await Promise.all([can('assets.openFile'), can('assets.revealFile')]);
+  const info = `<h3>视频作品</h3><dl class="kv">
+    <dt>文件名</dt><dd>${esc(a.name)}</dd><dt>格式与大小</dt><dd>${esc(a.format?.toUpperCase())} · ${size(a.size)}</dd>
+    ${a.taskId ? `<dt>来源任务</dt><dd>${esc(a.taskId)}</dd>` : ''}
+    <dt>保存位置</dt><dd>${esc(a.path)}</dd></dl>
+    ${open || reveal ? '' : '<p class="muted">请在映作桌面版中播放视频或打开所在文件夹。</p>'}
+    <div class="actions">
+      ${open ? '<button data-v="open" class="primary">用系统播放器打开</button>' : ''}
+      ${reveal ? '<button data-v="reveal">在文件夹中显示</button>' : ''}
+      <button data-v="close">关闭</button>
+    </div>`;
+  if (location.protocol !== 'yingzuo:' || location.host !== 'app' || a.task?.kind !== 'freevideo' ||
+      a.task.state !== 'succeeded' || a.rootId !== 'output' || a.missing || !/^[0-9a-f]{20}$/.test(a.id)) return info;
+  return `<div class="viewer"><div class="stage video-stage">
+    <video controls playsinline preload="metadata" aria-label="${esc(a.name)}"></video>
+    <p class="muted" role="status" hidden>此视频暂时无法预览，请检查文件或用系统播放器打开。</p>
+  </div><div class="meta video-meta">${info}</div></div>`;
+}
+async function openViewer(id, trigger, source = 'assets') {
+  const originPage = S.page;
+  const videoOnly = source === 'video';
+  const visible = () => videoOnly || (originPage === source && trigger?.getClientRects().length);
+  if (!visible()) return;
   const request = ++viewerRequest;
   const a = await call(yz.assets.get(id));
+  if (request !== viewerRequest || S.page !== originPage) return;
+  if (videoOnly && a.kind !== 'video') return toast('该作品不是视频。');
+  const canUseFrame = typeof S.openVideo === 'function' && a.kind === 'image' && a.rootId === 'output' &&
+    a.taskId && a.task?.state === 'succeeded' && !a.favoriteId && !a.missing &&
+    a.size <= 50 * 1024 ** 2 && ['png', 'jpg', 'jpeg', 'webp'].includes(a.format);
   const url = a.kind === 'image' ? await thumb(id, 1024) : null;
   const g = a.generation;
-  const share = await yz.assets.shareSupport(id).then(r => r?.ok ? r.data : {supported: false, reason: r?.error?.message}, () => ({supported: false}));
-  if (request !== viewerRequest || S.page !== 'assets' || !trigger.getClientRects().length || q('.modal-back')) return;
-  const meta = `<h3>${esc(a.name)}</h3><p class="muted">${esc(a.path)}<br>${a.width ? `${a.width}×${a.height} · ` : ''}${size(a.size)} · ${esc(a.format ?? '')}</p>
-    ${g.prompts.length ? `<p><b>提示词</b><br>${g.prompts.map(p => esc(typeof p === 'string' ? p : p.text ?? JSON.stringify(p))).join('<br>')}</p>` : ''}
-    ${g.seed != null ? `<p>seed：${esc(String(g.seed))}</p>` : ''}${g.checkpoints.length ? `<p>模型：${g.checkpoints.map(esc).join('、')}</p>` : ''}
-    ${a.task ? `<p>来自任务 ${esc(a.task.id)}（${esc(a.task.state ?? '记录缺失')}）</p>` : ''}
-    ${a.missingFields.length ? `<p class="muted">缺少：${a.missingFields.map(esc).join('、')}（如实显示，不推测）</p>` : ''}${a.readError ? `<p class="err">${esc(a.readError)}</p>` : ''}
-    <div class="actions"><button data-v="fav" class="primary" ${a.favoriteId ? 'disabled' : ''}>${a.favoriteId ? '已收藏' : '收藏'}</button><button data-v="open">用系统程序打开</button><button data-v="reveal">在文件夹中显示</button><button data-v="export">导出原图…</button><button data-v="share" ${share.supported ? '' : `disabled title="${esc(share.reason ?? '')}"`}>导出分享副本…</button><button data-v="close">关闭</button></div>
-    <p class="muted">滚轮缩放 · 拖动平移 · 0 适应 · 1 预览图 100% · Esc 关闭</p>`;
-  await modal(`<div class="viewer"><div class="stage">${url ? `<img alt="" src="${url}" draggable="false">` : '<span class="muted">无法预览</span>'}</div><div class="meta">${meta}</div></div>`, (back, done) => {
-    const img = back.querySelector('.stage img'), stage = back.querySelector('.stage');
+  const video = a.kind === 'video' ? await videoDetails(a) : null;
+  const share = video ? null : await yz.assets.shareSupport(id).then(r => r?.ok ? r.data : {supported: false, reason: r?.error?.message}, () => ({supported: false}));
+  if (request !== viewerRequest || S.page !== originPage || !visible() || q('.modal-back')) return;
+  const meta = video ? null : `<div class="image-title"><h3 title="${esc(a.name)}">${esc(a.name)}</h3>
+    <span class="muted">${a.width ? `${esc(a.width)} × ${esc(a.height)} · ` : ''}${size(a.size)} · ${esc(a.format?.toUpperCase())}</span></div>
+    <div class="image-properties">
+      <dl>
+        ${g.prompts.length ? `<dt>提示词</dt><dd class="image-prompt">${g.prompts.map(p => esc(typeof p === 'string' ? p : p.text ?? JSON.stringify(p))).join('<br>')}</dd>` : ''}
+        ${g.seed != null ? `<dt>种子</dt><dd>${esc(g.seed)}</dd>` : ''}
+        ${g.checkpoints.length ? `<dt>模型</dt><dd>${g.checkpoints.map(esc).join('、')}</dd>` : ''}
+        ${a.task ? `<dt>来源任务</dt><dd>${esc(a.task.id)}（${a.task.state === 'succeeded' ? '已完成' : esc(a.task.state ?? '记录缺失')}）</dd>` : ''}
+        <dt>保存位置</dt><dd>${esc(a.path)}</dd>
+      </dl>
+      ${a.missingFields.length ? `<p class="muted">未记录 ${a.missingFields.map(esc).join('、')}</p>` : ''}${a.readError ? `<p class="err">${esc(a.readError)}</p>` : ''}
+      <p class="image-shortcuts">滚轮缩放 · 拖动平移 · 0 适应 · 1 原始比例 · Esc 关闭</p>
+    </div>
+    <div class="actions">
+      <button data-v="fav" class="primary" ${a.favoriteId ? 'disabled' : ''}>${icon('star')}${a.favoriteId ? '已收藏' : '收藏'}</button>
+      ${canUseFrame ? '<button data-v="first">用作视频首帧</button>' : ''}
+      <button data-v="open">用系统程序打开</button><button data-v="reveal">在文件夹中显示</button>
+      <button data-v="export">导出原图</button><button data-v="share" ${share.supported ? '' : `disabled title="${esc(share.reason ?? '')}"`}>导出分享副本</button>
+      <button data-v="close" title="关闭 (Esc)" aria-label="关闭">${icon('close')}</button>
+    </div>`;
+  const action = await modal(video ?? `<div class="viewer"><div class="stage">${url ? `<img alt="" src="${url}" draggable="false">` : '<span class="muted">无法预览</span>'}</div><div class="meta">${meta}</div></div>`, (back, done) => {
+    const img = back.querySelector('.stage img'), stage = img?.closest('.stage');
+    const player = back.querySelector('.video-stage video');
+    if (player) {
+      player.addEventListener('error', () => {
+        player.hidden = true;
+        back.querySelector('.video-stage [role="status"]').hidden = false;
+      }, {once: true});
+      player.src = '/video/' + a.id;
+    }
+    const close = value => {
+      if (player) {
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+      }
+      done(value);
+    };
     const dialog = back.querySelector('[role="dialog"]');
     dialog.setAttribute('aria-label', a.name);
     dialog.tabIndex = -1; // Keep keyboard input inside the viewer when a click or drag lands on the image.
@@ -194,20 +271,20 @@ async function openViewer(id, trigger) {
     img?.addEventListener('load', fit);
     fit();
     const zoom = factor => { z = Math.max(0.05, Math.min(16, z * factor)); apply(); };
-    stage.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, {passive: false});
-    stage.addEventListener('pointerdown', e => { drag = {sx: e.clientX - x, sy: e.clientY - y}; stage.setPointerCapture(e.pointerId); });
-    stage.addEventListener('pointermove', e => { if (drag) { x = e.clientX - drag.sx; y = e.clientY - drag.sy; apply(); } });
-    stage.addEventListener('lostpointercapture', () => { drag = null; });
+    stage?.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, {passive: false});
+    stage?.addEventListener('pointerdown', e => { drag = {sx: e.clientX - x, sy: e.clientY - y}; stage.setPointerCapture(e.pointerId); });
+    stage?.addEventListener('pointermove', e => { if (drag) { x = e.clientX - drag.sx; y = e.clientY - drag.sy; apply(); } });
+    stage?.addEventListener('lostpointercapture', () => { drag = null; });
     back.addEventListener('keydown', e => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.key === 'Tab') {
-        const buttons = [...back.querySelectorAll('button:enabled')].filter(button => button.getClientRects().length);
+        const buttons = [...back.querySelectorAll('video[controls], button:enabled')].filter(button => button.getClientRects().length);
         const first = buttons[0], last = buttons.at(-1);
         if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) { e.preventDefault(); last.focus(); }
         if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       } else if (e.key === '0') fit();
       else if (e.key === '1') { z = 1; x = y = 0; apply(); }
-      else if (e.key === 'Escape') done(null);
+      else if (e.key === 'Escape' && !document.fullscreenElement) close(null);
       else if (e.key === '+' || e.key === '=') zoom(1.15);
       else if (e.key === '-') zoom(1 / 1.15);
     });
@@ -215,7 +292,8 @@ async function openViewer(id, trigger) {
     back.addEventListener('click', e => {
       const b = e.target.closest('[data-v]'); if (!b) return;
       const v = b.dataset.v;
-      if (v === 'close') done(null);
+      if (v === 'close') close(null);
+      else if (v === 'first' && canUseFrame) close('first');
       else if (v === 'fav') {
         if (document.activeElement === b) back.querySelector('[data-v="close"]').focus();
         b.disabled = true;
@@ -230,8 +308,11 @@ async function openViewer(id, trigger) {
       else if (v === 'share') run(() => yz.assets.exportShare(id), r => `已导出分享副本：${r.exported}${r.removed?.length ? `（已移除 ${r.removed.join('、')}）` : ''}`);
     });
   });
-  if (trigger.isConnected) trigger.focus({preventScroll: true});
+  if (action === 'first') return S.openVideo(a);
+  if (trigger?.isConnected) trigger.focus({preventScroll: true});
 }
+S.openVideoResult = (id, trigger = document.activeElement) => openViewer(id, trigger, 'video');
+S.openRecentAsset = (id, trigger) => openViewer(id, trigger, 'home');
 q('#as-tab-all').addEventListener('click', () => show('all').catch(swallow));
 q('#as-tab-fav').addEventListener('click', () => show('fav').catch(swallow));
 q('#as-q').addEventListener('input', e => { if (!e.isComposing) startSearch(true); });
@@ -246,6 +327,7 @@ function goToBoardPage(offset) {
 q('#as-fav-prev').addEventListener('click', () => goToBoardPage(Math.max(0, boardOffset - PAGE_SIZE)));
 q('#as-fav-next').addEventListener('click', () => goToBoardPage(boardOffset + PAGE_SIZE));
 q('#as-grid').addEventListener('click', e => {
+  if (e.target.closest('[data-scan-gallery]')) return q('#as-scan').click();
   if (e.target.closest('[data-clear-search]')) {
     const input = q('#as-q'); input.value = ''; input.focus(); startSearch();
     return;
@@ -253,6 +335,7 @@ q('#as-grid').addEventListener('click', e => {
   const c = e.target.closest('[data-asset]'); if (c) openViewer(c.dataset.asset, c).catch(swallow);
 });
 q('#as-board').addEventListener('click', async e => {
+  if (e.target.closest('[data-show-gallery]')) return q('#as-tab-all').click();
   const b = e.target.closest('[data-unfav]');
   if (b) {
     b.disabled = true;
@@ -278,6 +361,7 @@ q('#as-scan').addEventListener('click', async e => {
 q('#as-open-output').addEventListener('click', () => call(yz.assets.openLocation('output')).catch(swallow));
 q('#as-open-fav').addEventListener('click', () => call(yz.assets.openLocation('favorites')).catch(swallow));
 document.addEventListener('yingzuo-page', () => {
+  viewerRequest++;
   if (S.page === 'assets') return show(tab).catch(swallow);
   if (!thumbObserver) return;
   // 再次进入时会重读列表。保留搜索词和收藏页码，释放隐藏的卡片及图片。
@@ -287,8 +371,13 @@ document.addEventListener('yingzuo-page', () => {
   q('#as-grid').replaceChildren();
   q('#as-board').replaceChildren();
 });
-window.addEventListener('resize', () => {
+// 侧栏收起、展开时窗口尺寸不变，按收藏板的实际宽度重新排版。
+new ResizeObserver(() => {
+  const width = q('#as-board').clientWidth;
+  if (!width || width === boardWidth) return;
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (S.page === 'assets' && tab === 'fav') loadBoard(boardOffset, false); }, 120);
-});
+  resizeTimer = setTimeout(() => {
+    if (S.page === 'assets' && tab === 'fav' && q('#as-board').clientWidth !== boardWidth) loadBoard(boardOffset, false);
+  }, 120);
+}).observe(q('#as-board'));
 })();
